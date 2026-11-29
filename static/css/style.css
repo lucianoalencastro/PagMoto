@@ -1,5 +1,54 @@
+/* ==========================================================================
+   PagMoto - Estilos Globais, Tema Claro/Escuro e Modo Privacidade (Olhinho)
+   ========================================================================== */
+
+:root {
+    --pm-bg: #f4f6f9;
+    --pm-card: #ffffff;
+    --pm-text: #1e293b;
+    --pm-muted: #64748b;
+    --pm-border: #cbd5e1;
+    --pm-navbar-bg: #0f172a;
+    --pm-table-head: #1e293b;
+    --pm-row-hover: #f8fafc;
+    --pm-input-bg: #ffffff;
+    --pm-total-bg: #dcfce7;
+    --pm-total-text: #166534;
+    --pm-total-head-bg: #14532d;
+}
+
+[data-bs-theme="dark"] {
+    --pm-bg: #0b1120;
+    --pm-card: #111827;
+    --pm-text: #f1f5f9;
+    --pm-muted: #94a3b8;
+    --pm-border: #334155;
+    --pm-navbar-bg: #020617;
+    --pm-table-head: #0f172a;
+    --pm-row-hover: #1e293b;
+    --pm-input-bg: #1e293b;
+    --pm-total-bg: rgba(16, 185, 129, 0.16);
+    --pm-total-text: #6ee7b7;
+    --pm-total-head-bg: #064e3b;
+}
+
 body {
-    background-color: #f4f6f9;
+    background-color: var(--pm-bg);
+    color: var(--pm-text);
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    transition: background-color 0.25s ease, color 0.25s ease;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+}
+
+main {
+    flex: 1;
+}
+
+.navbar-pagmoto {
+    background-color: var(--pm-navbar-bg) !important;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .navbar-brand img {
@@ -11,17 +60,172 @@ footer a:hover {
     transition: color 0.2s ease-in-out;
 }
 
-@media print {
-    .no-print {
-        display: none !important;
-    }
+/* Alterna automaticamente a logo preta e branca conforme o tema */
+.logo-dark-only { display: none !important; }
+.logo-light-only { display: inline-block !important; }
 
-    body {
-        background-color: #ffffff;
-    }
+[data-bs-theme="dark"] .logo-light-only { display: none !important; }
+[data-bs-theme="dark"] .logo-dark-only { display: inline-block !important; }
+
+.card {
+    background-color: var(--pm-card);
+    border-color: var(--pm-border);
+    transition: background-color 0.25s ease, border-color 0.25s ease;
 }
 
-/* Estilos exclusivos para impressão e geração de PDF */
+.form-control, .form-select {
+    background-color: var(--pm-input-bg);
+    border-color: var(--pm-border);
+    color: var(--pm-text);
+}
+
+.form-control:focus, .form-select:focus {
+    background-color: var(--pm-input-bg);
+    color: var(--pm-text);
+}
+
+/* ==========================================================================
+   Switch Deslizante Sol / Meia-Lua (Modo Claro / Escuro)
+   ========================================================================== */
+.theme-switch-btn {
+    background: transparent !important;
+    border: none !important;
+    padding: 0 !important;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    outline: none !important;
+    box-shadow: none !important;
+}
+
+.theme-switch-track {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 60px;
+    height: 30px;
+    padding: 0 7px;
+    border-radius: 34px;
+    background: linear-gradient(135deg, #38bdf8, #0284c7);
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.25);
+    transition: all 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.theme-switch-icon.sun {
+    color: #fef08a;
+    font-size: 0.85rem;
+    z-index: 1;
+}
+
+.theme-switch-icon.moon {
+    color: #e2e8f0;
+    font-size: 0.8rem;
+    z-index: 1;
+}
+
+.theme-switch-thumb {
+    position: absolute;
+    height: 22px;
+    width: 22px;
+    left: 4px;
+    top: 3px;
+    background-color: #ffffff;
+    border-radius: 50%;
+    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
+    transition: transform 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+    z-index: 2;
+}
+
+[data-bs-theme="dark"] .theme-switch-track {
+    background: linear-gradient(135deg, #1e293b, #0f172a);
+    border-color: rgba(148, 163, 184, 0.35);
+}
+
+[data-bs-theme="dark"] .theme-switch-thumb {
+    transform: translateX(29px);
+    background-color: #f8fafc;
+}
+
+/* ==========================================================================
+   Tabela da Planilha de Fechamento e Destaque da Coluna Total a Pagar
+   ========================================================================== */
+.table-planilha {
+    border-color: var(--pm-border) !important;
+}
+
+.table-planilha th,
+.table-planilha td {
+    border: 1px solid var(--pm-border) !important;
+    vertical-align: middle;
+}
+
+.table-planilha thead th {
+    background-color: var(--pm-table-head);
+    color: #f8fafc;
+    font-size: 0.76rem;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    white-space: nowrap;
+}
+
+.table-planilha thead th.col-total-pagar {
+    background-color: var(--pm-total-head-bg) !important;
+    color: #bbf7d0 !important;
+    border: 1px solid var(--pm-border) !important;
+}
+
+.table-planilha tbody td.col-total-pagar,
+.table-planilha tfoot td.col-total-pagar {
+    background-color: var(--pm-total-bg) !important;
+    color: var(--pm-total-text) !important;
+    border: 1px solid var(--pm-border) !important;
+}
+
+.input-qtd {
+    width: 58px;
+    text-align: center;
+    font-weight: 600;
+    padding-left: 4px;
+    padding-right: 4px;
+}
+
+.input-moeda {
+    width: 86px;
+    text-align: right;
+    padding-left: 6px;
+    padding-right: 6px;
+}
+
+/* ==========================================================================
+   Modo Privacidade / Foco do Olhinho na Planilha
+   ========================================================================== */
+.tabela-privacidade-ativa tbody tr td.dado-sensivel {
+    filter: blur(6px);
+    user-select: none;
+    transition: filter 0.2s ease, opacity 0.2s ease;
+    opacity: 0.65;
+}
+
+.tabela-privacidade-ativa tbody tr.linha-revelada td.dado-sensivel {
+    filter: none !important;
+    user-select: auto !important;
+    opacity: 1 !important;
+}
+
+.tabela-privacidade-ativa tbody tr {
+    cursor: pointer;
+}
+
+.tabela-privacidade-ativa tbody tr.linha-revelada {
+    background-color: rgba(25, 135, 84, 0.08) !important;
+    outline: 2px solid #198754;
+}
+
+/* ==========================================================================
+   Estilos exclusivos para impressão e geração de PDF
+   ========================================================================== */
 @media print {
     @page {
         size: A4 landscape;
@@ -39,7 +243,7 @@ footer a:hover {
         width: 100% !important;
         padding: 0 !important;
     }
-    nav, .btn, .no-print, .alert {
+    nav, footer, .btn, .no-print, .alert {
         display: none !important;
     }
     .card {

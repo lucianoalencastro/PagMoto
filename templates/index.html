@@ -1,509 +1,664 @@
 {% extends "layout.html" %}
-
 {% block title %}Fechamento {{ data_formatada }}{% endblock %}
 
 {% block content %}
-<!-- Cabeçalho visível apenas na impressão / PDF -->
-<div class="d-none d-print-block mb-4 border-bottom pb-3">
-    <div class="d-flex justify-content-between align-items-center">
+<div class="container-fluid py-3">
+    <!-- CABEÇALHO DO RELATÓRIO -->
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
         <div>
-            <h3 class="fw-bold mb-0">{{ loja_atual.nome }}</h3>
-            <p class="text-muted mb-0">Relatório de Fechamento de Entregadores</p>
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <h3 class="mb-0 fw-bold">{{ loja_atual.nome }}</h3>
+                {% if ja_salvo %}
+                    <span class="badge bg-success">Salvo</span>
+                {% else %}
+                    <span class="badge bg-warning text-dark">Pendente</span>
+                {% endif %}
+                <span id="status-rascunho" class="badge bg-body-tertiary text-body-secondary border no-print">
+                    <i class="bi bi-cloud-check text-success"></i> Rascunho salvo
+                </span>
+            </div>
+            <small class="text-body-secondary">
+                Relatório de Fechamento de Entregadores • Data: <strong>{{ data_formatada }}</strong>
+                {% if loja_atual.trabalha_turnos %}
+                    • Turno: <strong>{{ 'Dia' if turno_atual == 'DIA' else 'Noite' }}</strong>
+                {% endif %}
+            </small>
         </div>
-        <div class="text-end">
-            <h5 class="fw-bold mb-0">Data: {{ data_formatada }}</h5>
-            <small class="text-muted">Gerado via PagMoto</small>
+
+        <!-- CONTROLES DE DATA, TURNO, PRIVACIDADE E PDF -->
+        <div class="d-flex flex-wrap align-items-center gap-2 no-print">
+            <form method="GET" action="/" class="d-flex align-items-center gap-2">
+                <input type="date" name="data" value="{{ data_ref }}" class="form-control form-control-sm" onchange="this.form.submit()">
+
+                {% if loja_atual.trabalha_turnos %}
+                <select name="turno" class="form-select form-select-sm" onchange="this.form.submit()">
+                    <option value="DIA" {% if turno_atual == 'DIA' %}selected{% endif %}>Turno Dia</option>
+                    <option value="NOITE" {% if turno_atual == 'NOITE' %}selected{% endif %}>Turno Noite</option>
+                </select>
+                {% else %}
+                <input type="hidden" name="turno" value="{{ turno_atual or 'UNICO' }}">
+                {% endif %}
+            </form>
+
+            <button type="button" id="btn-privacidade" class="btn btn-outline-secondary btn-sm" onclick="alternarPrivacidade()">
+                <i class="bi bi-eye-slash"></i> Modo Privacidade
+            </button>
+
+            <a href="/fechamento/pdf?data={{ data_ref }}&turno={{ turno_atual or 'UNICO' }}" class="btn btn-danger btn-sm">
+                <i class="bi bi-file-earmark-pdf"></i> Baixar PDF
+            </a>
         </div>
     </div>
-</div>
 
-<!-- Barra de Controle Superior (oculta na impressão) -->
-<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4 no-print">
-    <div>
-        <h4 class="fw-bold mb-1">
-            <i class="bi bi-table text-warning me-1"></i> Fechamento Diário
-            {% if ja_salvo %}
-                <span class="badge bg-success fs-6 ms-2"><i class="bi bi-check-circle me-1"></i> Salvo</span>
-            {% else %}
-                <span class="badge bg-warning text-dark fs-6 ms-2">Pendente</span>
-            {% endif %}
-        </h4>
-        <p class="text-muted small mb-0">Preencha as entregas por faixa de KM para calcular o acerto automaticamente.</p>
-    </div>
+    {% if not linhas %}
+        <div class="alert alert-warning shadow-sm">
+            Você ainda não possui motoboys ativos cadastrados.
+            <a href="/motoboys" class="alert-link">Clique aqui para cadastrar seus entregadores</a>.
+        </div>
+    {% else %}
 
-    <div class="d-flex flex-wrap align-items-center gap-2">
-        <form action="/" method="GET" class="d-flex align-items-center gap-2">
-            <input type="date" name="data" value="{{ data_ref }}" class="form-control form-control-sm" onchange="this.form.submit()">
-        </form>
+    <form id="form-fechamento" method="POST" action="/">
+        <input type="hidden" name="data" id="input-data" value="{{ data_ref }}">
+        <input type="hidden" name="turno" id="input-turno" value="{{ turno_atual or 'UNICO' }}">
 
-        <a href="/fechamento/pdf?data={{ data_ref }}" class="btn btn-outline-secondary btn-sm">
-            Baixar PDF
-        </a>
-    </div>
-</div>
+        <!-- CARD DA PLANILHA PRINCIPAL -->
+        <div class="card shadow-sm mb-3">
+            <div class="card-header py-2 d-flex justify-content-between align-items-center">
+                <span class="fw-bold">Fechamento Diário</span>
+                {% if loja_atual.pdv_tipo and loja_atual.pdv_tipo != 'MANUAL' %}
+                <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle">
+                    <i class="bi bi-plug-fill"></i> PDV: {{ loja_atual.pdv_tipo }}
+                </span>
+                {% endif %}
+            </div>
 
-{% if not linhas %}
-    <div class="alert alert-info">
-        <i class="bi bi-info-circle me-1"></i> Você ainda não possui motoboys ativos cadastrados.
-        <a href="/motoboys" class="alert-link">Clique aqui para cadastrar seus entregadores</a>.
-    </div>
-{% else %}
-<form action="/" method="POST" id="form-fechamento">
-    <input type="hidden" name="data_fechamento" value="{{ data_ref }}">
-
-    <div class="card shadow-sm border-0 mb-4">
-        <div class="card-body p-0">
             <div class="table-responsive">
-                <table class="table table-bordered table-hover align-middle mb-0 text-center" id="tabela-fechamento">
-                    <thead class="table-dark">
+                <table id="tabela-principal" class="table table-bordered table-hover table-planilha mb-0">
+                    <thead class="text-center">
                         <tr>
-                            <th class="text-start ps-3" style="min-width: 160px;">Motoboy</th>
-                            {% for f in faixas %}
-                                <th style="min-width: 95px;">
+                            <th class="text-start">Motoboy</th>
+
+                            {% if loja_atual.modo_calculo == 'TELE_A_TELE' %}
+                                <th>Qtd. Entregas</th>
+                                <th class="text-success">Soma Taxas (R$)</th>
+                            {% else %}
+                                {% for f in faixas %}
+                                <th>
                                     {{ f.descricao }}<br>
-                                    <small class="text-warning fw-normal">R$ {{ "%.2f"|format(f.valor) }}</small>
+                                    <span class="text-success fw-bold">R$ {{ "%.2f"|format(f.valor)|replace('.', ',') }}</span>
                                 </th>
-                            {% endfor %}
-                            <th style="min-width: 130px;">Encostada / Extra<br><small class="text-secondary fw-normal">(R$)</small></th>
-                            <th style="min-width: 105px;">Consumo<br><small class="text-danger fw-normal">(- R$)</small></th>
-                            <th style="min-width: 105px;">Haver Ant.<br><small class="text-info fw-normal">(+ R$)</small></th>
-                            <th class="bg-secondary text-white" style="min-width: 115px;">Total a Pagar</th>
-                            <th style="min-width: 130px;">Valor Pago<br><small class="text-success fw-normal">(R$)</small></th>
-                            <th style="min-width: 120px;">Forma Pagto</th>
-                            <th class="bg-secondary text-white" style="min-width: 110px;">Novo Haver</th>
+                                {% endfor %}
+                            {% endif %}
+
+                            <th>Encostada / Extra<br><span class="text-success fw-normal">(+ R$)</span></th>
+                            <th>Consumo<br><span class="text-danger fw-normal">(- R$)</span></th>
+                            <th>Saldo Anterior<br><span class="text-info fw-normal">(+/- R$)</span></th>
+                            <th>Din. Retido<br><span class="text-danger fw-normal">(- R$)</span></th>
+                            <th class="col-total-pagar">Total a Pagar</th>
+                            <th>Valor Pago<br><span class="text-light fw-normal">(R$)</span></th>
+                            <th>Forma Pagto</th>
+                            <th>Saldo Final<br><span class="text-light fw-normal">(Loja / Motoboy)</span></th>
+                            {% if loja_atual.pdv_tipo and loja_atual.pdv_tipo != 'MANUAL' %}
+                            <th class="no-print">PDV</th>
+                            {% endif %}
                         </tr>
                     </thead>
                     <tbody>
                         {% for item in linhas %}
                         {% set mb = item.motoboy %}
                         {% set tem_extra = item.extra and item.extra > 0 %}
-                        {% set tem_pagto_2 = item.valor_pago_2 and item.valor_pago_2 > 0 %}
-                        <tr class="linha-motoboy">
-                            <td class="text-start ps-3 fw-semibold">
-                                {{ mb.nome }}
+                        {% set tem_pagto_2 = (item.valor_pago_2 and item.valor_pago_2 > 0) or (item.forma_pagamento_2 and item.forma_pagamento_2 != '') %}
+
+                        <tr class="linha-motoboy" data-motoboy-id="{{ mb.id }}" onclick="revelarLinha(this)">
+                            <!-- MOTOBOY -->
+                            <td>
+                                <div class="fw-bold">{{ mb.nome }}</div>
                                 {% if mb.chave_pix %}
-                                    <br><small class="text-muted fw-normal">Pix: {{ mb.chave_pix }}</small>
+                                    <small class="text-body-secondary d-block" style="font-size: 0.72rem;">Pix: {{ mb.chave_pix }}</small>
                                 {% endif %}
                             </td>
 
-                            {% for f in faixas %}
-                            <td>
+                            <!-- TELE A TELE OU FAIXAS DE KM -->
+                            {% if loja_atual.modo_calculo == 'TELE_A_TELE' %}
+                                <td class="text-center dado-sensivel">
+                                    <input type="number" min="0" name="qtd_tele_{{ mb.id }}"
+                                           class="form-control form-control-sm input-qtd mx-auto campo-calculo"
+                                           value="{{ item.qtd_tele if item.qtd_tele else '' }}" placeholder="0">
+                                </td>
+                                <td class="text-center dado-sensivel">
+                                    <input type="number" step="0.01" min="0" name="valor_tele_{{ mb.id }}"
+                                           class="form-control form-control-sm input-moeda mx-auto campo-calculo campo-valor-tele"
+                                           value="{{ '%.2f'|format(item.valor_tele) if item.valor_tele and item.valor_tele > 0 else '' }}" placeholder="0.00">
+                                </td>
+                            {% else %}
+                                {% for f in faixas %}
                                 {% set qtd_atual = item.qtds.get(f.id, 0) %}
-                                <input type="number" min="0" step="1"
-                                    class="form-control form-control-sm text-center input-faixa"
-                                    name="mb_{{ mb.id }}_faixa_{{ f.id }}"
-                                    data-valor="{{ f.valor }}"
-                                    placeholder="0"
-                                    value="{{ qtd_atual if qtd_atual > 0 else '' }}">
-                            </td>
-                            {% endfor %}
+                                <td class="text-center dado-sensivel">
+                                    <input type="number" min="0"
+                                           name="qtd_{{ mb.id }}_{{ f.id }}"
+                                           data-valor-faixa="{{ f.valor }}"
+                                           class="form-control form-control-sm input-qtd mx-auto campo-calculo campo-faixa"
+                                           value="{{ qtd_atual if qtd_atual > 0 else '' }}" placeholder="0">
+                                </td>
+                                {% endfor %}
+                            {% endif %}
 
-                            <td>
-                                <div class="d-flex gap-1">
-                                    <select name="mb_{{ item.motoboy.id }}_encostada"
-                                            class="form-select form-select-sm input-encostada"
-                                            data-valor="{{ '%.2f'|format(valor_encostada_padrao) }}">
-                                        <option value="sim" {% if item.encostada > 0 %}selected{% endif %}>
+                            <!-- ENCOSTADA / EXTRA -->
+                            <td class="dado-sensivel">
+                                <div class="d-flex align-items-center justify-content-center gap-1">
+                                    <select name="encostada_{{ mb.id }}" class="form-select form-select-sm campo-calculo campo-encostada" style="width: 118px;">
+                                        <option value="{{ valor_encostada_padrao }}" {% if item.encostada and item.encostada > 0 %}selected{% endif %}>
                                             Sim (R$ {{ "%.2f"|format(valor_encostada_padrao)|replace('.', ',') }})
                                         </option>
-                                        <option value="nao" {% if item.encostada == 0 %}selected{% endif %}>
+                                        <option value="0" {% if not item.encostada or item.encostada == 0 %}selected{% endif %}>
                                             Não (R$ 0,00)
                                         </option>
                                     </select>
-                                    <button type="button" class="btn btn-sm btn-outline-success px-2"
-                                            title="Adicionar valor extra por fora"
-                                            onclick="toggleExtra(this)">+</button>
+                                    <button type="button" class="btn btn-outline-secondary btn-sm px-1 no-print" onclick="event.stopPropagation(); toggleCampoExtra({{ mb.id }})" title="Adicionar valor extra">+</button>
                                 </div>
-                                <div class="mt-1 campo-extra {% if not tem_extra %}d-none{% endif %}">
-                                    <input type="number" min="0" step="0.01"
-                                        class="form-control form-control-sm text-center input-extra"
-                                        name="mb_{{ mb.id }}_extra"
-                                        placeholder="0,00"
-                                        value="{{ '%.2f'|format(item.extra) if item.extra and item.extra > 0 else '' }}">
+                                <div id="box-extra-{{ mb.id }}" class="mt-1 {% if not tem_extra %}d-none{% endif %}">
+                                    <input type="number" step="0.01" min="0" name="extra_{{ mb.id }}"
+                                           class="form-control form-control-sm input-moeda mx-auto campo-calculo campo-extra"
+                                           placeholder="Extra R$"
+                                           value="{{ '%.2f'|format(item.extra) if tem_extra else '' }}">
                                 </div>
                             </td>
 
-                            <td>
-                                <input type="number" min="0" step="0.01"
-                                    class="form-control form-control-sm text-center input-consumo"
-                                    name="mb_{{ mb.id }}_consumo"
-                                    placeholder="0,00"
-                                    value="{{ '%.2f'|format(item.consumo) if item.consumo and item.consumo > 0 else '' }}">
-
+                            <!-- CONSUMO -->
+                            <td class="text-center dado-sensivel">
+                                <input type="number" step="0.01" min="0" name="consumo_{{ mb.id }}"
+                                       class="form-control form-control-sm input-moeda mx-auto text-danger campo-calculo campo-consumo"
+                                       placeholder="0.00"
+                                       value="{{ '%.2f'|format(item.consumo) if item.consumo and item.consumo > 0 else '' }}">
                             </td>
 
-                            <td>
-                                <input type="text"
-                                    name="mb_{{ item.motoboy.id }}_haver_anterior"
-                                    readonly
-                                    tabindex="-1"
-                                    class="form-control form-control-sm text-end bg-light text-muted campo-haver-ant"
-                                    value="{{ '%.2f'|format(item.haver_anterior) }}">
+                            <!-- SALDO ANTERIOR (BLOQUEADO READONLY) -->
+                            <td class="text-center dado-sensivel">
+                                <input type="number" step="0.01" name="haver_anterior_{{ mb.id }}"
+                                       class="form-control form-control-sm input-moeda mx-auto fw-semibold campo-calculo campo-haver-ant"
+                                       value="{{ '%.2f'|format(item.haver_anterior) }}" readonly>
+                                <small class="d-block mt-1" style="font-size: 0.7rem;">
+                                    {% if item.haver_anterior > 0.009 %}
+                                        <span class="text-success fw-semibold">Loja devia</span>
+                                    {% elif item.haver_anterior < -0.009 %}
+                                        <span class="text-danger fw-semibold">Motoboy devia</span>
+                                    {% else %}
+                                        <span class="text-body-secondary">Zerado</span>
+                                    {% endif %}
+                                </small>
                             </td>
 
-                            <td class="fw-bold text-primary bg-light cell-total">
-                                R$ {{ "%.2f"|format(item.total_a_pagar) }}
+                            <!-- DINHEIRO RETIDO -->
+                            <td class="text-end fw-semibold text-danger dado-sensivel">
+                                <span class="display-retido" data-motoboy-id="{{ mb.id }}">R$ 0,00</span>
+                                <input type="hidden" name="motoboy_reteve_{{ mb.id }}" class="input-retido" value="0.00">
                             </td>
 
-                            <td>
-                                <div class="input-group input-group-sm">
-                                    <input type="number" min="0" step="0.01"
-                                        class="form-control text-center input-pago"
-                                        name="mb_{{ mb.id }}_valor_pago"
-                                        placeholder="0,00"
-                                        value="{{ '%.2f'|format(item.valor_pago) if item.valor_pago and item.valor_pago > 0 else '' }}">
+                            <!-- TOTAL A PAGAR (COM DESTAQUE E BORDAS) -->
+                            <td class="text-end fw-bold col-total-pagar dado-sensivel">
+                                <span class="display-total-pagar">R$ {{ "%.2f"|format(item.total_a_pagar)|replace('.', ',') }}</span>
+                            </td>
 
-                                    <button type="button" class="btn btn-outline-secondary px-2 btn-toggle-pagto2"
-                                            title="Adicionar 2ª forma de pagamento"
-                                            onclick="togglePagto2(this)">+</button>
+                            <!-- VALOR PAGO (+ 2º PAGAMENTO) -->
+                            <td class="dado-sensivel">
+                                <div class="d-flex align-items-center justify-content-center gap-1">
+                                    <input type="number" step="0.01" min="0" name="valor_pago_{{ mb.id }}"
+                                        class="form-control form-control-sm input-moeda campo-calculo campo-pago-1"
+                                        placeholder="0.00"
+                                        value="{{ '%.2f'|format(item.valor_pago) if item.valor_pago and item.valor_pago|float > 0 else '' }}">
+                                    <button type="button" class="btn btn-outline-secondary btn-sm px-1 no-print" onclick="togglePagto2({{ mb.id }})" title="Dividir pagamento">+</button>
                                 </div>
-                                <div class="mt-1 campo-pagto-2 {% if not tem_pagto_2 %}d-none{% endif %}">
-                                    <input type="number" min="0" step="0.01"
-                                        class="form-control form-control-sm text-center input-pago-2"
-                                        name="mb_{{ mb.id }}_valor_pago_2"
-                                        placeholder="0,00"
-                                        value="{{ '%.2f'|format(item.valor_pago_2) if item.valor_pago_2 and item.valor_pago_2 > 0 else '' }}">
+                                <div id="box-pagto2-{{ mb.id }}" class="mt-1 {% if not (item.valor_pago_2 and item.valor_pago_2|float > 0) %}d-none{% endif %}">
+                                    <div class="d-flex align-items-center justify-content-center gap-1">
+                                        <input type="number" step="0.01" min="0" name="valor_pago_2_{{ mb.id }}"
+                                            class="form-control form-control-sm input-moeda campo-calculo campo-pago-2"
+                                            placeholder="2º Valor"
+                                            value="{{ '%.2f'|format(item.valor_pago_2) if item.valor_pago_2 and item.valor_pago_2|float > 0 else '' }}">
+                                        <button type="button" class="btn btn-sm px-1 invisible no-print" tabindex="-1">+</button>
+                                    </div>
                                 </div>
                             </td>
 
-                            <td>
-                                <select class="form-select form-select-sm" name="mb_{{ mb.id }}_forma_pagamento">
-                                    <option value="Pix" {% if item.forma_pagamento == 'Pix' %}selected{% endif %}>Pix</option>
-                                    <option value="Dinheiro" {% if item.forma_pagamento == 'Dinheiro' %}selected{% endif %}>Dinheiro</option>
-                                    <option value="Haver" {% if item.forma_pagamento == 'Haver' %}selected{% endif %}>Deixar Haver</option>
-                                </select>
-                                <div class="mt-1 campo-pagto-2 {% if not tem_pagto_2 %}d-none{% endif %}">
-                                    <select class="form-select form-select-sm" name="mb_{{ mb.id }}_forma_pagamento_2">
-                                        <option value="Dinheiro" {% if item.forma_pagamento_2 == 'Dinheiro' %}selected{% endif %}>Dinheiro</option>
-                                        <option value="Pix" {% if item.forma_pagamento_2 == 'Pix' %}selected{% endif %}>Pix</option>
-                                        <option value="Cartão" {% if item.forma_pagamento_2 == 'Cartão' %}selected{% endif %}>Cartão</option>
+                            <!-- FORMA PAGTO (+ 2ª FORMA PAGTO AO CLICAR NO +) -->
+                            <td class="dado-sensivel">
+                                <div class="d-flex align-items-center justify-content-center gap-1">
+                                    <select name="forma_pagamento_{{ mb.id }}" class="form-select form-select-sm campo-rascunho" style="width: 112px;">
+                                        <option value="Pix" {% if item.forma_pagamento == 'Pix' %}selected{% endif %}>Pix</option>
+                                        <option value="Dinheiro" {% if item.forma_pagamento == 'Dinheiro' %}selected{% endif %}>Dinheiro</option>
+                                        <option value="Deixar Haver" {% if item.forma_pagamento == 'Deixar Haver' %}selected{% endif %}>Deixar Haver</option>
                                     </select>
+                                    <button type="button" class="btn btn-outline-secondary btn-sm px-1 no-print" onclick="togglePagto2({{ mb.id }})" title="Dividir pagamento">+</button>
+                                </div>
+                                <div id="box-forma2-{{ mb.id }}" class="mt-1 {% if not (item.valor_pago_2 and item.valor_pago_2|float > 0) %}d-none{% endif %}">
+                                    <div class="d-flex align-items-center justify-content-center gap-1">
+                                        <select name="forma_pagamento_2_{{ mb.id }}" class="form-select form-select-sm campo-rascunho" style="width: 112px;">
+                                            <option value="Dinheiro" {% if item.forma_pagamento_2 == 'Dinheiro' %}selected{% endif %}>Dinheiro</option>
+                                            <option value="Pix" {% if item.forma_pagamento_2 == 'Pix' %}selected{% endif %}>Pix</option>
+                                            <option value="Cartão" {% if item.forma_pagamento_2 == 'Cartão' %}selected{% endif %}>Cartão</option>
+                                        </select>
+                                        <button type="button" class="btn btn-sm px-1 invisible no-print" tabindex="-1">+</button>
+                                    </div>
                                 </div>
                             </td>
 
-                            <td class="fw-bold bg-light cell-novo-haver">
-                                R$ {{ "%.2f"|format(item.novo_haver) }}
+                            <!-- SALDO FINAL AUTOMÁTICO (LOJA DEVE / MOTOBOY DEVE) -->
+                            <td class="text-center dado-sensivel">
+                                <span class="badge bg-secondary-subtle text-secondary-emphasis border display-novo-haver">
+                                    Quitado
+                                </span>
                             </td>
+
+                            <!-- BOTÃO DISCRETO PUXAR PDV -->
+                            {% if loja_atual.pdv_tipo and loja_atual.pdv_tipo != 'MANUAL' %}
+                            <td class="text-center no-print">
+                                <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2"
+                                        onclick="event.stopPropagation(); sincronizarMotoboyPDV({{ mb.id }}, this)"
+                                        title="Puxar entregas deste motoboy da {{ loja_atual.pdv_tipo }}">
+                                    <i class="bi bi-arrow-repeat"></i> PDV
+                                </button>
+                            </td>
+                            {% endif %}
                         </tr>
                         {% endfor %}
                     </tbody>
-                    <tfoot class="table-light fw-bold">
+                    <tfoot class="fw-bold">
                         <tr>
-                            <td colspan="{{ faixas|length + 4 }}" class="text-end pe-3">TOTAIS DO DIA:</td>
-                            <td class="text-primary" id="rodape-total-pagar">R$ 0.00</td>
-                            <td class="text-success" id="rodape-total-pago">R$ 0.00</td>
+                            <td colspan="{% if loja_atual.modo_calculo == 'TELE_A_TELE' %}7{% else %}{{ faixas|length + 5 }}{% endif %}" class="text-end">
+                                TOTAIS DO TURNO:
+                            </td>
+                            <td class="text-end col-total-pagar" id="total-geral-pagar">R$ 0,00</td>
+                            <td class="text-end text-success" id="total-geral-pago">R$ 0,00</td>
                             <td></td>
-                            <td id="rodape-total-haver">R$ 0.00</td>
+                            <td class="text-end" id="total-geral-haver">R$ 0,00</td>
+                            {% if loja_atual.pdv_tipo and loja_atual.pdv_tipo != 'MANUAL' %}
+                            <td class="no-print"></td>
+                            {% endif %}
                         </tr>
                     </tfoot>
                 </table>
             </div>
         </div>
-    </div>
-    <!-- Seção Inferior: Recebimentos em Dinheiro e Observações -->
-    <div class="row g-4 mb-4">
-        <div class="col-lg-7">
-            <div class="card shadow-sm border-0 h-100">
-                <div class="card-header bg-white d-flex justify-content-between align-items-center py-3">
-                    <h6 class="fw-bold mb-0">
-                        <i class="bi bi-cash-coin text-success me-1"></i> Recebimentos em Dinheiro (Pedidos)
-                    </h6>
-                    <button type="button" class="btn btn-sm btn-outline-success no-print" onclick="adicionarLinhaDinheiro()">
-                        <i class="bi bi-plus-lg"></i> Adicionar Pedido
-                    </button>
-                </div>
-                <div class="card-body">
+
+        <!-- PARTE INFERIOR LADO A LADO: RECEBIMENTOS EM DINHEIRO E OBSERVAÇÕES -->
+        <div class="row g-3 mb-4">
+            <!-- ESQUERDA: RECEBIMENTOS EM DINHEIRO -->
+            <div class="col-lg-7">
+                <div class="card shadow-sm h-100">
+                    <div class="card-header py-2 d-flex justify-content-between align-items-center">
+                        <div>
+                            <h6 class="mb-0 fw-bold">Recebimentos em Dinheiro (Pedidos)</h6>
+                            <small class="text-body-secondary">Marque como <strong>Retido</strong> se o motoboy ficou com o dinheiro.</small>
+                        </div>
+                        <button type="button" class="btn btn-outline-success btn-sm no-print" onclick="adicionarLinhaDinheiro()">
+                            <i class="bi bi-plus-circle"></i> Adicionar Pedido
+                        </button>
+                    </div>
+
                     <div class="table-responsive">
-                        <table class="table table-sm align-middle mb-0" id="tabela-dinheiro">
-                            <thead class="table-light">
+                        <table class="table table-sm table-bordered align-middle mb-0" id="tabela-dinheiro">
+                            <thead>
                                 <tr>
-                                    <th>Motoboy</th>
-                                    <th>Nº Pedido</th>
-                                    <th>Valor (R$)</th>
-                                    <th class="no-print" style="width: 40px;"></th>
+                                    <th style="width: 30%;">Motoboy</th>
+                                    <th style="width: 18%;">Nº Pedido</th>
+                                    <th style="width: 18%;">Valor (R$)</th>
+                                    <th style="width: 26%;">Situação</th>
+                                    <th class="text-center no-print" style="width: 8%;">Ação</th>
                                 </tr>
                             </thead>
-                            <tbody id="lista-dinheiro">
+                            <tbody id="tbody-dinheiro">
                                 {% for rec in recebimentos %}
-                                <tr>
+                                <tr class="linha-dinheiro">
                                     <td>
-                                        <select name="rec_motoboy_id[]" class="form-select form-select-sm">
+                                        <select name="rec_motoboy_id[]" class="form-select form-select-sm rec-motoboy campo-dinheiro">
+                                            <option value="">-- Selecione --</option>
                                             {% for item in linhas %}
-                                                <option value="{{ item.motoboy.id }}" {% if item.motoboy.id == rec.motoboy_id %}selected{% endif %}>
-                                                    {{ item.motoboy.nome }}
-                                                </option>
+                                            <option value="{{ item.motoboy.id }}" {% if rec.motoboy_id == item.motoboy.id %}selected{% endif %}>
+                                                {{ item.motoboy.nome }}
+                                            </option>
                                             {% endfor %}
                                         </select>
                                     </td>
                                     <td>
-                                        <input type="text" name="rec_pedido[]" class="form-control form-control-sm" value="{{ rec.numero_pedido }}" placeholder="Ex: #104">
+                                        <input type="text" name="rec_numero_pedido[]" class="form-control form-control-sm rec-pedido campo-dinheiro"
+                                               value="{{ rec.numero_pedido }}" placeholder="Ex: 1042">
                                     </td>
                                     <td>
-                                        <input type="number" step="0.01" name="rec_valor[]" class="form-control form-control-sm input-dinheiro-valor" placeholder="0,00" value="{{ '%.2f'|format(rec.valor) if rec.valor and rec.valor > 0 else '' }}">
+                                        <input type="number" step="0.01" min="0" name="rec_valor[]"
+                                               class="form-control form-control-sm text-end rec-valor campo-dinheiro"
+                                               value="{{ '%.2f'|format(rec.valor) if rec.valor and rec.valor > 0 else '' }}" placeholder="0.00">
                                     </td>
-                                    <td class="no-print text-center">
-                                        <button type="button" class="btn btn-sm btn-outline-danger" onclick="removerLinhaDinheiro(this)">
+                                    <td>
+                                        <select name="rec_status[]" class="form-select form-select-sm rec-status campo-dinheiro">
+                                            <option value="PENDENTE" {% if not rec.recebido and not rec.retido_motoboy %}selected{% endif %}>⏳ Pendente</option>
+                                            <option value="RECEBIDO" {% if rec.recebido and not rec.retido_motoboy %}selected{% endif %}>✅ Recebido</option>
+                                            <option value="RETIDO" {% if rec.retido_motoboy %}selected{% endif %}>🏍️ Retido (Abate)</option>
+                                        </select>
+                                    </td>
+                                    <td class="text-center no-print">
+                                        <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2" onclick="removerLinhaDinheiro(this)">
                                             <i class="bi bi-trash"></i>
                                         </button>
                                     </td>
                                 </tr>
                                 {% endfor %}
                             </tbody>
-                            <tfoot class="table-light">
-                                <tr class="fw-bold">
-                                    <td colspan="2" class="text-end">Total em Dinheiro a Recolher:</td>
-                                    <td class="text-success" id="total-dinheiro">R$ 0.00</td>
-                                    <td class="no-print"></td>
+                            <tfoot class="fw-bold">
+                                <tr>
+                                    <td colspan="2" class="text-end">Total Caixa:</td>
+                                    <td class="text-end text-success" id="total-dinheiro-recolher">R$ 0,00</td>
+                                    <td colspan="2" class="small text-body-secondary" id="resumo-status-dinheiro">
+                                        Retido: R$ 0,00 | Pend.: R$ 0,00
+                                    </td>
                                 </tr>
                             </tfoot>
                         </table>
                     </div>
                 </div>
             </div>
-        </div>
 
-        <div class="col-lg-5">
-            <div class="card shadow-sm border-0 h-100">
-                <div class="card-header bg-white py-3">
-                    <h6 class="fw-bold mb-0"><i class="bi bi-journal-text me-1"></i> Observações do Fechamento</h6>
-                </div>
-                <div class="card-body">
-                    <textarea name="observacoes" class="form-control" rows="5" placeholder="Anote ocorrências, vales extras ou detalhes do turno...">{{ observacoes }}</textarea>
+            <!-- DIREITA: OBSERVAÇÕES DO FECHAMENTO -->
+            <div class="col-lg-5">
+                <div class="card shadow-sm h-100">
+                    <div class="card-header py-2">
+                        <h6 class="mb-0 fw-bold">Observações do Fechamento</h6>
+                    </div>
+                    <div class="card-body d-flex flex-column justify-content-between">
+                        <textarea name="observacoes" id="campo-observacoes" rows="4" class="form-control mb-3 campo-rascunho"
+                                  placeholder="Anote ocorrências, vales ou observações do turno...">{{ observacoes }}</textarea>
+
+                        <div class="d-grid no-print">
+                            <button type="submit" class="btn btn-success btn-lg fw-bold shadow-sm">
+                                <i class="bi bi-check2-circle"></i> Salvar Fechamento
+                            </button>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
-    </div>
+    </form>
+    {% endif %}
+</div>
 
-    <div class="d-flex justify-content-end gap-2 mb-5 no-print">
-        <button type="submit" class="btn btn-dark btn-lg px-5 fw-bold shadow-sm">
-            <i class="bi bi-save me-2"></i> Salvar Fechamento do Dia
-        </button>
-    </div>
-</form>
-{% endif %}
+<!-- TEMPLATE OCULTO PARA NOVA LINHA DE DINHEIRO -->
+<template id="template-linha-dinheiro">
+    <tr class="linha-dinheiro">
+        <td>
+            <select name="rec_motoboy_id[]" class="form-select form-select-sm rec-motoboy campo-dinheiro">
+                <option value="">-- Selecione --</option>
+                {% for item in linhas %}
+                <option value="{{ item.motoboy.id }}">{{ item.motoboy.nome }}</option>
+                {% endfor %}
+            </select>
+        </td>
+        <td>
+            <input type="text" name="rec_numero_pedido[]" class="form-control form-control-sm rec-pedido campo-dinheiro" placeholder="Ex: 1042">
+        </td>
+        <td>
+            <input type="number" step="0.01" min="0" name="rec_valor[]" class="form-control form-control-sm text-end rec-valor campo-dinheiro" placeholder="0.00">
+        </td>
+        <td>
+            <select name="rec_status[]" class="form-select form-select-sm rec-status campo-dinheiro">
+                <option value="PENDENTE" selected>⏳ Pendente</option>
+                <option value="RECEBIDO">✅ Recebido</option>
+                <option value="RETIDO">🏍️ Retido (Abate)</option>
+            </select>
+        </td>
+        <td class="text-center no-print">
+            <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2" onclick="removerLinhaDinheiro(this)">
+                <i class="bi bi-trash"></i>
+            </button>
+        </td>
+    </tr>
+</template>
 {% endblock %}
 
 {% block scripts %}
 <script>
-    const FECHAMENTO_JA_SALVO = JSON.parse('{{ "true" if ja_salvo else "false" }}');
+    const MODO_CALCULO = "{{ loja_atual.modo_calculo or 'FAIXAS' }}";
+    const DATA_REF = "{{ data_ref }}";
+    const TURNO_ATUAL = "{{ turno_atual or 'UNICO' }}";
+
+    let privacidadeAtiva = false;
     let timerRascunho = null;
 
-    function toggleExtra(btn) {
-        const linha = btn.closest('tr');
-        const box = linha.querySelector('.campo-extra');
-        const input = box.querySelector('input');
-        box.classList.toggle('d-none');
-
-        if (box.classList.contains('d-none')) {
-            input.value = '';
-            recalcularPlanilha();
-        } else {
-            input.focus();
-        }
+    function formatarBRL(valor) {
+        return valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
     }
 
-    function togglePagto2(btn) {
-        const linha = btn.closest('tr');
-        const boxes = linha.querySelectorAll('.campo-pagto-2');
-        const fechando = !boxes[0].classList.contains('d-none');
-
-        boxes.forEach(el => el.classList.toggle('d-none'));
-
-        if (fechando) {
-            const input2 = linha.querySelector('.input-pago-2');
-            if (input2) input2.value = '';
-            recalcularPlanilha();
-        } else {
-            const input2 = linha.querySelector('.input-pago-2');
-            if (input2) input2.focus();
-        }
+    function parseNum(val) {
+        const n = parseFloat(String(val || '0').replace(',', '.'));
+        return isNaN(n) ? 0 : n;
     }
 
-    function recalcularPlanilha() {
-        let somaTotalPagar = 0;
-        let somaTotalPago = 0;
-        let somaNovoHaver = 0;
+    // 1. CÁLCULO COMPLETO DA PLANILHA E SALDO (LOJA DEVE / MOTOBOY DEVE)
+    function recalcularTudo() {
+        const retidoPorMotoboy = {};
+        let totalCaixa = 0;
+        let totalRetido = 0;
+        let totalPendente = 0;
 
-        document.querySelectorAll('.linha-motoboy').forEach(linha => {
-            let totalEntregas = 0;
-            linha.querySelectorAll('.input-faixa').forEach(input => {
-                const qtd = parseFloat(input.value) || 0;
-                const valorUnit = parseFloat(input.dataset.valor) || 0;
-                totalEntregas += qtd * valorUnit;
-            });
+        document.querySelectorAll('#tbody-dinheiro .linha-dinheiro').forEach(tr => {
+            const mbId = tr.querySelector('.rec-motoboy').value;
+            const valor = parseNum(tr.querySelector('.rec-valor').value);
+            const status = tr.querySelector('.rec-status').value;
 
-            const elEncostada = linha.querySelector('.input-encostada');
-            let encostada = 0;
-            if (elEncostada) {
-                encostada = (elEncostada.value === 'sim')
-                    ? (parseFloat(elEncostada.dataset.valor) || 0)
-                    : 0;
+            if (valor > 0) {
+                if (status === 'RETIDO') {
+                    totalRetido += valor;
+                    if (mbId) {
+                        retidoPorMotoboy[mbId] = (retidoPorMotoboy[mbId] || 0) + valor;
+                    }
+                } else if (status === 'RECEBIDO') {
+                    totalCaixa += valor;
+                } else {
+                    totalPendente += valor;
+                }
             }
+        });
 
-            const elExtra = linha.querySelector('.input-extra');
-            const elConsumo = linha.querySelector('.input-consumo');
-            const elHaverAnt = linha.querySelector('.input-haver-ant');
-            const elPago = linha.querySelector('.input-pago');
-            const elPago2 = linha.querySelector('.input-pago-2');
+        document.getElementById('total-dinheiro-recolher').textContent = formatarBRL(totalCaixa);
+        document.getElementById('resumo-status-dinheiro').textContent =
+            `Retido: ${formatarBRL(totalRetido)} | Pend.: ${formatarBRL(totalPendente)}`;
 
-            const extra = elExtra ? (parseFloat(elExtra.value) || 0) : 0;
-            const consumo = elConsumo ? (parseFloat(elConsumo.value) || 0) : 0;
-            const haverAnt = elHaverAnt ? (parseFloat(elHaverAnt.value) || 0) : 0;
-            const pago1 = elPago ? (parseFloat(elPago.value) || 0) : 0;
-            const pago2 = elPago2 ? (parseFloat(elPago2.value) || 0) : 0;
-            const pagoTotal = pago1 + pago2;
+        let somaGeralPagar = 0;
+        let somaGeralPago = 0;
+        let somaGeralHaver = 0;
 
-            const totalPagar = totalEntregas + encostada + extra + haverAnt - consumo;
-            const novoHaver = totalPagar - pagoTotal;
+        document.querySelectorAll('.linha-motoboy').forEach(tr => {
+            const mbId = tr.dataset.motoboyId;
+            let brutoEntregas = 0;
 
-            linha.querySelector('.cell-total').textContent = 'R$ ' + totalPagar.toFixed(2);
-            const cellHaver = linha.querySelector('.cell-novo-haver');
-            cellHaver.textContent = 'R$ ' + novoHaver.toFixed(2);
-
-            if (novoHaver > 0) {
-                cellHaver.classList.add('text-warning');
-                cellHaver.classList.remove('text-danger', 'text-dark');
-            } else if (novoHaver < 0) {
-                cellHaver.classList.add('text-danger');
-                cellHaver.classList.remove('text-warning', 'text-dark');
+            if (MODO_CALCULO === 'TELE_A_TELE') {
+                brutoEntregas = parseNum(tr.querySelector('.campo-valor-tele')?.value);
             } else {
-                cellHaver.classList.add('text-dark');
-                cellHaver.classList.remove('text-warning', 'text-danger');
+                tr.querySelectorAll('.campo-faixa').forEach(inp => {
+                    const qtd = parseNum(inp.value);
+                    const vFaixa = parseNum(inp.dataset.valorFaixa);
+                    brutoEntregas += qtd * vFaixa;
+                });
             }
 
-            somaTotalPagar += totalPagar;
-            somaTotalPago += pagoTotal;
-            somaNovoHaver += novoHaver;
+            const encostada = parseNum(tr.querySelector('.campo-encostada')?.value);
+            const extra = parseNum(tr.querySelector('.campo-extra')?.value);
+            const consumo = parseNum(tr.querySelector('.campo-consumo')?.value);
+            const haverAnt = parseNum(tr.querySelector('.campo-haver-ant')?.value);
+            const retido = retidoPorMotoboy[mbId] || 0;
+
+            tr.querySelector('.display-retido').textContent = formatarBRL(retido);
+            tr.querySelector('.input-retido').value = retido.toFixed(2);
+
+            const totalAPagar = brutoEntregas + encostada + extra + haverAnt - consumo - retido;
+            tr.querySelector('.display-total-pagar').textContent = formatarBRL(totalAPagar);
+
+            const pago1 = parseNum(tr.querySelector('.campo-pago-1')?.value);
+            const pago2 = parseNum(tr.querySelector('.campo-pago-2')?.value);
+            const totalPagoLinha = pago1 + pago2;
+
+            const novoHaver = totalAPagar - totalPagoLinha;
+            const badgeHaver = tr.querySelector('.display-novo-haver');
+
+            if (novoHaver > 0.009) {
+                badgeHaver.className = 'badge bg-success-subtle text-success-emphasis border border-success-subtle display-novo-haver';
+                badgeHaver.textContent = `Loja deve ${formatarBRL(novoHaver)}`;
+            } else if (novoHaver < -0.009) {
+                badgeHaver.className = 'badge bg-danger-subtle text-danger-emphasis border border-danger-subtle display-novo-haver';
+                badgeHaver.textContent = `Motoboy deve ${formatarBRL(Math.abs(novoHaver))}`;
+            } else {
+                badgeHaver.className = 'badge bg-secondary-subtle text-secondary-emphasis border display-novo-haver';
+                badgeHaver.textContent = 'Quitado';
+            }
+
+            somaGeralPagar += totalAPagar;
+            somaGeralPago += totalPagoLinha;
+            somaGeralHaver += novoHaver;
         });
 
-        const elPagar = document.getElementById('rodape-total-pagar');
-        if (elPagar) {
-            elPagar.textContent = 'R$ ' + somaTotalPagar.toFixed(2);
-            document.getElementById('rodape-total-pago').textContent = 'R$ ' + somaTotalPago.toFixed(2);
-            document.getElementById('rodape-total-haver').textContent = 'R$ ' + somaNovoHaver.toFixed(2);
-        }
-
-        recalcularDinheiro();
+        document.getElementById('total-geral-pagar').textContent = formatarBRL(somaGeralPagar);
+        document.getElementById('total-geral-pago').textContent = formatarBRL(somaGeralPago);
+        document.getElementById('total-geral-haver').textContent = formatarBRL(somaGeralHaver);
     }
 
-    function recalcularDinheiro() {
-        let totalDin = 0;
-        document.querySelectorAll('.input-dinheiro-valor').forEach(input => {
-            totalDin += parseFloat(input.value) || 0;
-        });
-        const elDin = document.getElementById('total-dinheiro');
-        if (elDin) {
-            elDin.textContent = 'R$ ' + totalDin.toFixed(2);
-        }
-    }
+    // 2. MODO PRIVACIDADE (BLUR AO CLICAR NA LINHA)
+    function alternarPrivacidade() {
+        privacidadeAtiva = !privacidadeAtiva;
+        const tabela = document.getElementById('tabela-principal');
+        const btn = document.getElementById('btn-privacidade');
 
-    function agendarSalvarRascunhoDinheiro() {
-        if (FECHAMENTO_JA_SALVO) return;
-        clearTimeout(timerRascunho);
-        timerRascunho = setTimeout(() => {
-            const dataFechamento = document.querySelector('input[name="data_fechamento"]').value;
-            const itens = [];
-            document.querySelectorAll('#lista-dinheiro tr').forEach(tr => {
-                const motoboy_id = tr.querySelector('select[name="rec_motoboy_id[]"]').value;
-                const pedido = tr.querySelector('input[name="rec_pedido[]"]').value;
-                const valor = tr.querySelector('input[name="rec_valor[]"]').value;
-                itens.push({ motoboy_id, pedido, valor });
-            });
-
-            fetch('/api/rascunho-dinheiro', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ data: dataFechamento, itens })
-            });
-        }, 400);
-    }
-
-    function vincularEventosLinhaDinheiro(tr) {
-        tr.querySelector('select').addEventListener('change', agendarSalvarRascunhoDinheiro);
-        tr.querySelector('input[name="rec_pedido[]"]').addEventListener('input', agendarSalvarRascunhoDinheiro);
-
-        const inputVal = tr.querySelector('.input-dinheiro-valor');
-        inputVal.addEventListener('input', () => {
-            recalcularDinheiro();
-            agendarSalvarRascunhoDinheiro();
-        });
-        inputVal.addEventListener('blur', () => {
-            formatarCasaDecimal(inputVal);
-            agendarSalvarRascunhoDinheiro();
-        });
-    }
-
-    function formatarCasaDecimal(input) {
-        if (!input.value) return;
-        const num = parseFloat(input.value.replace(',', '.'));
-        if (!isNaN(num) && num > 0) {
-            input.value = num.toFixed(2);
+        if (privacidadeAtiva) {
+            tabela.classList.add('tabela-privacidade-ativa');
+            btn.className = 'btn btn-warning btn-sm';
+            btn.innerHTML = '<i class="bi bi-eye"></i> Sair da Privacidade';
         } else {
-            input.value = '';
+            tabela.classList.remove('tabela-privacidade-ativa');
+            document.querySelectorAll('.linha-motoboy').forEach(r => r.classList.remove('linha-revelada'));
+            btn.className = 'btn btn-outline-secondary btn-sm';
+            btn.innerHTML = '<i class="bi bi-eye-slash"></i> Modo Privacidade';
         }
+    }
+
+    function revelarLinha(tr) {
+        if (!privacidadeAtiva) return;
+        document.querySelectorAll('.linha-motoboy').forEach(r => r.classList.remove('linha-revelada'));
+        tr.classList.add('linha-revelada');
+    }
+
+    // 3. CAMPOS EXTRAS E LINHAS DE DINHEIRO
+    function toggleCampoExtra(mbId) {
+        document.getElementById(`box-extra-${mbId}`).classList.toggle('d-none');
+    }
+
+    function togglePagto2(mbId) {
+        document.getElementById(`box-pagto2-${mbId}`).classList.toggle('d-none');
+        document.getElementById(`box-forma2-${mbId}`).classList.toggle('d-none');
     }
 
     function adicionarLinhaDinheiro() {
-        const tbody = document.getElementById('lista-dinheiro');
-        const tr = document.createElement('tr');
-        tr.innerHTML = `
-            <td>
-                <select name="rec_motoboy_id[]" class="form-select form-select-sm">
-                    {% for item in linhas %}
-                        <option value="{{ item.motoboy.id }}">{{ item.motoboy.nome }}</option>
-                    {% endfor %}
-                </select>
-            </td>
-            <td>
-                <input type="text" name="rec_pedido[]" class="form-control form-control-sm" placeholder="Ex: #105">
-            </td>
-            <td>
-                <input type="number" step="0.01" name="rec_valor[]" class="form-control form-control-sm input-dinheiro-valor" placeholder="0,00">
-            </td>
-            <td class="no-print text-center">
-                <button type="button" class="btn btn-sm btn-outline-danger" onclick="removerLinhaDinheiro(this)">
-                    <i class="bi bi-trash"></i>
-                </button>
-            </td>
-        `;
-        tbody.appendChild(tr);
-        vincularEventosLinhaDinheiro(tr);
-        tr.querySelector('input[name="rec_pedido[]"]').focus();
+        const tpl = document.getElementById('template-linha-dinheiro');
+        const clone = tpl.content.cloneNode(true);
+        document.getElementById('tbody-dinheiro').appendChild(clone);
+        agendarRascunho();
     }
 
     function removerLinhaDinheiro(btn) {
         btn.closest('tr').remove();
-        recalcularDinheiro();
-        agendarSalvarRascunhoDinheiro();
+        recalcularTudo();
+        agendarRascunho();
     }
 
-    document.addEventListener('DOMContentLoaded', () => {
-        // Bloqueia Enter de submeter o formulario principal (exceto dentro do textarea de observacoes)
-        const form = document.getElementById('form-fechamento');
-        if (form) {
-            form.addEventListener('keydown', (e) => {
-                if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA') {
-                    e.preventDefault();
-                    e.target.blur(); // Confirma visualmente o valor digitado no campo
-                }
-            });
+    // 4. AUTO-SAVE SILENCIOSO DO RASCUNHO
+    function agendarRascunho() {
+        const badge = document.getElementById('status-rascunho');
+        if (badge) {
+            badge.innerHTML = '<i class="bi bi-cloud-arrow-up text-warning"></i> Salvando...';
         }
+        clearTimeout(timerRascunho);
+        timerRascunho = setTimeout(enviarRascunhoServidor, 1200);
+    }
 
-        const seletorDinheiro = '.input-extra, .input-consumo, .input-pago, .input-pago-2, .input-dinheiro-valor';
-        document.querySelectorAll(seletorDinheiro).forEach(input => {
-            input.addEventListener('blur', () => formatarCasaDecimal(input));
+    async function enviarRascunhoServidor() {
+        const planilha = {};
+        document.querySelectorAll('#form-fechamento input, #form-fechamento select, #form-fechamento textarea').forEach(el => {
+            if (el.name && !el.name.endsWith('[]')) {
+                planilha[el.name] = el.value;
+            }
         });
 
-        document.querySelectorAll('#tabela-fechamento input').forEach(input => {
-            input.addEventListener('input', recalcularPlanilha);
+        const dinheiro = [];
+        document.querySelectorAll('#tbody-dinheiro .linha-dinheiro').forEach(tr => {
+            dinheiro.push({
+                motoboy_id: tr.querySelector('.rec-motoboy').value,
+                numero_pedido: tr.querySelector('.rec-pedido').value,
+                valor: tr.querySelector('.rec-valor').value,
+                status: tr.querySelector('.rec-status').value
+            });
         });
-        document.querySelectorAll('#tabela-fechamento select.input-encostada').forEach(sel => {
-            sel.addEventListener('change', recalcularPlanilha);
-        });
-        document.querySelectorAll('#lista-dinheiro tr').forEach(tr => {
-            vincularEventosLinhaDinheiro(tr);
-        });
-        recalcularPlanilha();
+
+        try {
+            const resp = await fetch('/api/rascunho-planilha', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    data: DATA_REF,
+                    turno: TURNO_ATUAL,
+                    planilha: planilha,
+                    dinheiro: dinheiro
+                })
+            });
+            const badge = document.getElementById('status-rascunho');
+            if (resp.ok && badge) {
+                badge.innerHTML = '<i class="bi bi-cloud-check-fill text-success"></i> Rascunho salvo';
+            }
+        } catch (e) {
+            console.error('Erro ao salvar rascunho:', e);
+        }
+    }
+
+    // 5. SINCRONIZAR MOTOBOY INDIVIDUAL COM PDV
+    async function sincronizarMotoboyPDV(motoboyId, btn) {
+        const htmlOriginal = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
+
+        try {
+            const resp = await fetch('/api/pdv/sincronizar-motoboy', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    data: DATA_REF,
+                    turno: TURNO_ATUAL,
+                    motoboy_id: motoboyId
+                })
+            });
+            const res = await resp.json();
+            if (res.success) {
+                window.location.reload();
+            } else {
+                alert(res.message || 'Não foi possível sincronizar este motoboy.');
+            }
+        } catch (e) {
+            alert('Erro de comunicação ao buscar entregas no PDV.');
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = htmlOriginal;
+        }
+    }
+
+    document.addEventListener('input', (e) => {
+        if (e.target.matches('.campo-calculo, .campo-dinheiro, .campo-rascunho')) {
+            recalcularTudo();
+            agendarRascunho();
+        }
+    });
+
+    document.addEventListener('change', (e) => {
+        if (e.target.matches('.campo-calculo, .campo-dinheiro, .campo-rascunho')) {
+            recalcularTudo();
+            agendarRascunho();
+        }
+    });
+
+    document.addEventListener('DOMContentLoaded', () => {
+        recalcularTudo();
     });
 </script>
 {% endblock %}

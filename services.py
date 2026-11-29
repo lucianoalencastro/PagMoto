@@ -1,11 +1,34 @@
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from decimal import Decimal
-from werkzeug.security import generate_password_hash, check_password_hash
-from models import db, FechamentoDiario, AcertoMotoboy, AcertoItemFaixa, RecebimentoDinheiro, RascunhoRecebimentoDinheiro
-from repositories import AuthRepository, FechamentoRepository, MotoboyRepository, ConfiguracaoRepository, HistoricoRepository
-from helpers import parse_decimal, parse_int
-from fpdf import FPDF
+import json
 import re
+import secrets
+from werkzeug.security import generate_password_hash, check_password_hash
+from fpdf import FPDF
+
+from models import (
+    db,
+    Loja,
+    Motoboy,
+    FechamentoDiario,
+    AcertoMotoboy,
+    AcertoItemFaixa,
+    EntregaTele,
+    RecebimentoDinheiro,
+    RascunhoRecebimentoDinheiro,
+    RascunhoPlanilha,
+    WebhookLog
+)
+from repositories import (
+    AuthRepository,
+    FechamentoRepository,
+    MotoboyRepository,
+    ConfiguracaoRepository,
+    HistoricoRepository,
+    WebhookRepository
+)
+from helpers import parse_decimal, parse_int
+
 
 class AuthService:
     def __init__(self):
@@ -46,6 +69,19 @@ class AuthService:
         if not usuario or not check_password_hash(usuario.senha_hash, password):
             return {"success": False, "message": "E-mail ou senha inválidos.", "status": 401}
 
+        if not getattr(usuario, "ativo", True):
+            return {"success": False, "message": "Seu acesso foi desativado pelo administrador da loja.", "status": 403}
+
+        if getattr(usuario, "loja_vinculada_id", None):
+            loja_op = Loja.query.get(usuario.loja_vinculada_id)
+            if not loja_op or not loja_op.ativo:
+                return {"success": False, "message": "A loja vinculada está inativa.", "status": 403}
+            return {
+                "success": True,
+                "user_id": usuario.id,
+                "loja_id": loja_op.id
+            }
+
         lojas_ativas = [loja for loja in usuario.lojas if loja.ativo]
         loja_id = lojas_ativas[0].id if len(lojas_ativas) == 1 else None
 
@@ -55,21 +91,153 @@ class AuthService:
             "loja_id": loja_id
         }
 
+    def criar_nova_loja_usuario(self, user_id: int, nome_loja: str):
+        usuario = self.repo.get_usuario_by_id(user_id)
+        if not usuario or getattr(usuario, "cargo", "ADMIN") != "ADMIN":
+            return {"success": False, "message": "Apenas administradores podem criar novas lojas."}
+        if not nome_loja or not nome_loja.strip():
+            return {"success": False, "message": "Informe o nome da nova loja."}
+        loja = self.repo.criar_nova_loja(user_id, nome_loja)
+        return {"success": True, "loja_id": loja.id}
+
+    def atualizar_perfil(self, user_id: int, nome: str, email: str):
+        usuario = self.repo.get_usuario_by_id(user_id)
+        if not usuario:
+            return {"success": False, "message": "Usuário não encontrado."}
+        if not nome or not nome.strip() or not email or not email.strip():
+            return {"success": False, "message": "Nome e e-mail são obrigatórios."}
+
+        existente = self.repo.get_usuario_by_email(email)
+        if existente and existente.id != usuario.id:
+            return {"success": False, "message": "Este e-mail já está em uso por outra conta."}
+
+        self.repo.atualizar_perfil(usuario, nome, email)
+        return {"success": True, "message": "Dados do perfil atualizados com sucesso!"}
+
+    def listar_operadores_loja(self, loja_id: int):
+        from models import Usuario
+        return Usuario.query.filter_by(loja_vinculada_id=loja_id).order_by(Usuario.nome.asc()).all()
+
+    def cadastrar_operador_loja(self, admin_user_id: int, loja_id: int, nome: str, email: str, senha: str):
+        from models import Usuario
+        admin = self.repo.get_usuario_by_id(admin_user_id)
+        if not admin or getattr(admin, "cargo", "ADMIN") != "ADMIN":
+            return {"success": False, "message": "Apenas o administrador da loja pode adicionar operadores."}
+
+        if not nome or not email or not senha:
+            return {"success": False, "message": "Preencha nome, e-mail e senha do operador."}
+
+        if len(senha) < 6:
+            return {"success": False, "message": "A senha do operador deve ter no mínimo 6 caracteres."}
+
+        if self.repo.get_usuario_by_email(email):
+            return {"success": False, "message": "Este e-mail já está cadastrado no sistema."}
+
+        operador = Usuario(
+            nome=nome.strip(),
+            email=email.strip().lower(),
+            senha_hash=generate_password_hash(senha),
+            loja_vinculada_id=loja_id,
+            cargo="OPERADOR",
+            ativo=True
+        )
+        db.session.add(operador)
+        db.session.commit()
+        return {"success": True, "message": f"Operador {nome.strip()} adicionado à loja com sucesso!"}
+
+    def alternar_status_operador(self, admin_user_id: int, loja_id: int, operador_id: int):
+        from models import Usuario
+        admin = self.repo.get_usuario_by_id(admin_user_id)
+        if not admin or getattr(admin, "cargo", "ADMIN") != "ADMIN":
+            return {"success": False, "message": "Sem permissão para alterar operadores."}
+
+        operador = Usuario.query.filter_by(id=operador_id, loja_vinculada_id=loja_id).first()
+        if not operador:
+            return {"success": False, "message": "Operador não encontrado nesta loja."}
+
+        operador.ativo = not operador.ativo
+        db.session.commit()
+        status_txt = "ativado" if operador.ativo else "desativado"
+        return {"success": True, "message": f"Acesso de {operador.nome} {status_txt}!"}
+
+    def solicitar_recuperacao_senha(self, email: str, base_url: str = ""):
+        usuario = self.repo.get_usuario_by_email(email or "")
+        if not usuario:
+            return {
+                "success": True,
+                "message": "Se o e-mail estiver cadastrado, enviamos as instruções de recuperação.",
+                "token": None,
+                "link_debug": None
+            }
+
+        token = secrets.token_urlsafe(32)
+        expira_em = datetime.utcnow() + timedelta(hours=1)
+        self.repo.definir_reset_token(usuario, token, expira_em)
+        link_debug = f"{base_url}/redefinir-senha/{token}" if base_url else None
+
+        return {
+            "success": True,
+            "message": "Link de recuperação gerado com sucesso!",
+            "token": token,
+            "link_debug": link_debug,
+            "email": usuario.email
+        }
+
+    def redefinir_senha(self, token: str, nova_senha: str, confirmacao: str):
+        usuario = self.repo.get_usuario_por_reset_token(token)
+        if not usuario:
+            return {"success": False, "message": "Link inválido ou expirado. Solicite um novo."}
+
+        if not nova_senha or len(nova_senha) < 6:
+            return {"success": False, "message": "A nova senha deve ter pelo menos 6 caracteres."}
+
+        if nova_senha != confirmacao:
+            return {"success": False, "message": "As senhas não coincidem."}
+
+        self.repo.atualizar_senha(usuario, generate_password_hash(nova_senha))
+        return {"success": True, "message": "Senha redefinida com sucesso! Já pode entrar."}
+
+    def alterar_senha_logado(self, user_id: int, senha_atual: str, nova_senha: str, confirmacao: str):
+        usuario = self.repo.get_usuario_by_id(user_id)
+        if not usuario or not check_password_hash(usuario.senha_hash, senha_atual or ""):
+            return {"success": False, "message": "A senha atual informada está incorreta."}
+
+        if not nova_senha or len(nova_senha) < 6:
+            return {"success": False, "message": "A nova senha deve ter pelo menos 6 caracteres."}
+
+        if nova_senha != confirmacao:
+            return {"success": False, "message": "As senhas não coincidem."}
+
+        self.repo.atualizar_senha(usuario, generate_password_hash(nova_senha))
+        return {"success": True, "message": "Senha alterada com sucesso!"}
+
 
 class FechamentoService:
     def __init__(self):
         self.repo = FechamentoRepository()
 
     def _to_decimal(self, valor_str) -> Decimal:
-        if not valor_str:
+        if valor_str is None or valor_str == "":
             return Decimal("0.00")
-        limpo = str(valor_str).strip().replace("R$", "").replace(" ", "").replace(",", ".")
+        limpo = str(valor_str).strip().replace("R$", "").replace(" ", "")
+        if "," in limpo and "." in limpo:
+            limpo = limpo.replace(".", "").replace(",", ".")
+        elif "," in limpo:
+            limpo = limpo.replace(",", ".")
         try:
             return Decimal(limpo).quantize(Decimal("0.01"))
         except Exception:
             return Decimal("0.00")
 
-    def montar_planilha_dia(self, loja_id: int, data_str: str = None):
+    def _normalizar_turno(self, loja: Loja, turno_str: str = None) -> str:
+        if not loja or not loja.trabalha_turnos:
+            return "UNICO"
+        t = (turno_str or "").strip().upper()
+        if t in ("DIA", "NOITE"):
+            return t
+        return "DIA" if datetime.now().hour < 18 else "NOITE"
+
+    def montar_planilha_dia(self, loja_id: int, data_str: str = None, turno_str: str = None):
         if data_str:
             try:
                 data_ref = datetime.strptime(data_str, "%Y-%m-%d").date()
@@ -79,9 +247,43 @@ class FechamentoService:
             data_ref = date.today()
 
         loja = self.repo.get_loja_com_detalhes(loja_id)
+        turno_ref = self._normalizar_turno(loja, turno_str)
+
         faixas = self.repo.get_faixas_ativas(loja_id)
         motoboys = self.repo.get_motoboys_ativos(loja_id)
-        fechamento = self.repo.get_fechamento_por_data(loja_id, data_ref)
+        fechamento = self.repo.get_fechamento_por_data_e_turno(loja_id, data_ref, turno_ref)
+
+        entregas_turno = self.repo.listar_entregas_dia_turno(loja_id, data_ref, turno_ref)
+        resumo_entregas_mb = {}
+        for ent in entregas_turno:
+            if ent.motoboy_id and ent.status_entrega in ("ATIVA", "CANCELADA_POS_SAIDA"):
+                atual = resumo_entregas_mb.setdefault(ent.motoboy_id, {"qtd": 0, "valor": Decimal("0.00")})
+                atual["qtd"] += 1
+                atual["valor"] += Decimal(str(ent.valor_taxa or 0))
+
+        if fechamento:
+            recebimentos = fechamento.recebimentos
+        else:
+            recebimentos = RascunhoRecebimentoDinheiro.query.filter_by(
+                loja_id=loja_id, data=data_ref, turno=turno_ref
+            ).order_by(RascunhoRecebimentoDinheiro.id.asc()).all()
+
+        retido_por_mb = {}
+        for rec in recebimentos:
+            if getattr(rec, "status", "CONFERIDO") != "CANCELADO" and getattr(rec, "retido_motoboy", False):
+                retido_por_mb[rec.motoboy_id] = retido_por_mb.get(rec.motoboy_id, 0.0) + float(rec.valor or 0)
+
+        rascunho_dict = {}
+        rascunho_obs = ""
+        if not fechamento:
+            rascunho_obj = self.repo.get_rascunho_planilha(loja_id, data_ref, turno_ref)
+            if rascunho_obj and rascunho_obj.dados_json:
+                try:
+                    payload_rasc = json.loads(rascunho_obj.dados_json)
+                    rascunho_dict = payload_rasc.get("linhas", {})
+                    rascunho_obs = payload_rasc.get("observacoes", "")
+                except Exception:
+                    rascunho_dict = {}
 
         acertos_existentes = {}
         if fechamento:
@@ -91,7 +293,10 @@ class FechamentoService:
                     "encostada": float(linha.encostada),
                     "extra": float(linha.extra or 0.00),
                     "consumo": float(linha.consumo),
+                    "motoboy_reteve": float(getattr(linha, "motoboy_reteve", 0.00) or 0.00),
                     "haver_anterior": float(linha.haver_anterior),
+                    "qtd_entregas_avulsas": int(linha.qtd_entregas_avulsas or 0),
+                    "valor_entregas_avulsas": float(linha.valor_entregas_avulsas or 0.00),
                     "total_a_pagar": float(linha.total_a_pagar),
                     "valor_pago": float(linha.valor_pago),
                     "forma_pagamento": linha.forma_pagamento,
@@ -103,15 +308,42 @@ class FechamentoService:
 
         linhas_planilha = []
         for mb in motoboys:
+            ent_mb = resumo_entregas_mb.get(mb.id, {"qtd": 0, "valor": Decimal("0.00")})
+            val_retido_lista = round(retido_por_mb.get(mb.id, 0.0), 2)
+
             if mb.id in acertos_existentes:
                 dados = acertos_existentes[mb.id]
+            elif str(mb.id) in rascunho_dict:
+                r_mb = rascunho_dict[str(mb.id)]
+                haver_ant = self.repo.get_ultimo_haver_motoboy(mb.id, data_ref, turno_ref)
+                qtds_raw = r_mb.get("qtds", {})
+                qtds_int = {int(k): int(v or 0) for k, v in qtds_raw.items()}
+                dados = {
+                    "encostada": float(r_mb.get("encostada", loja.valor_encostada_padrao or 0.00)),
+                    "extra": float(r_mb.get("extra", 0.00)),
+                    "consumo": float(r_mb.get("consumo", 0.00)),
+                    "motoboy_reteve": val_retido_lista,
+                    "haver_anterior": haver_ant,
+                    "qtd_entregas_avulsas": ent_mb["qtd"],
+                    "valor_entregas_avulsas": float(ent_mb["valor"]),
+                    "total_a_pagar": 0.00,
+                    "valor_pago": float(r_mb.get("valor_pago", 0.00)),
+                    "forma_pagamento": r_mb.get("forma_pagamento", "Pix"),
+                    "valor_pago_2": float(r_mb.get("valor_pago_2", 0.00)),
+                    "forma_pagamento_2": r_mb.get("forma_pagamento_2", "Dinheiro"),
+                    "novo_haver": haver_ant,
+                    "qtds": qtds_int
+                }
             else:
-                haver_ant = self.repo.get_ultimo_haver_motoboy(mb.id, data_ref)
+                haver_ant = self.repo.get_ultimo_haver_motoboy(mb.id, data_ref, turno_ref)
                 dados = {
                     "encostada": float(loja.valor_encostada_padrao or 0.00),
                     "extra": 0.00,
                     "consumo": 0.00,
+                    "motoboy_reteve": val_retido_lista,
                     "haver_anterior": haver_ant,
+                    "qtd_entregas_avulsas": ent_mb["qtd"],
+                    "valor_entregas_avulsas": float(ent_mb["valor"]),
                     "total_a_pagar": 0.00,
                     "valor_pago": 0.00,
                     "forma_pagamento": "Pix",
@@ -122,54 +354,160 @@ class FechamentoService:
                 }
             linhas_planilha.append({"motoboy": mb, **dados})
 
-        if fechamento:
-            recebimentos = fechamento.recebimentos
-        else:
-            recebimentos = RascunhoRecebimentoDinheiro.query.filter_by(
-                loja_id=loja_id, data=data_ref
-            ).order_by(RascunhoRecebimentoDinheiro.id.asc()).all()
-
-        observacoes = fechamento.observacoes if fechamento else ""
+        observacoes = fechamento.observacoes if fechamento else rascunho_obs
 
         return {
+            "loja": loja,
+            "modo_calculo": loja.modo_calculo or "FAIXAS",
+            "trabalha_turnos": bool(loja.trabalha_turnos),
+            "turno_ref": turno_ref,
             "data_ref": data_ref.strftime("%Y-%m-%d"),
             "data_formatada": data_ref.strftime("%d/%m/%Y"),
             "valor_encostada_padrao": float(loja.valor_encostada_padrao or 0),
             "faixas": faixas,
             "linhas": linhas_planilha,
+            "entregas_turno": entregas_turno,
             "recebimentos": recebimentos,
             "observacoes": observacoes,
             "ja_salvo": fechamento is not None
         }
 
-    def sincronizar_rascunho_dinheiro(self, loja_id: int, data_str: str, itens: list):
-        data_ref = datetime.strptime(data_str, "%Y-%m-%d").date()
-        RascunhoRecebimentoDinheiro.query.filter_by(loja_id=loja_id, data=data_ref).delete()
+    def sincronizar_rascunho_dinheiro(self, loja_id: int, data_str: str, turno_str: str = None, itens: list = None):
+        loja = self.repo.get_loja_com_detalhes(loja_id)
+        turno_ref = self._normalizar_turno(loja, turno_str)
+        data_ref = datetime.strptime(data_str, "%Y-%m-%d").date() if data_str else date.today()
+        itens = itens or []
+
+        RascunhoRecebimentoDinheiro.query.filter_by(
+            loja_id=loja_id, data=data_ref, turno=turno_ref, origem="MANUAL"
+        ).delete()
 
         for item in itens:
             mb_id = item.get("motoboy_id")
             pedido = str(item.get("pedido", "")).strip()
             val_dec = self._to_decimal(item.get("valor"))
-            if mb_id and (pedido or val_dec > 0):
+            origem = item.get("origem", "MANUAL")
+            status = item.get("status", "PENDENTE")
+            retido = bool(item.get("retido_motoboy", False))
+            rasc_id = item.get("id")
+
+            if origem == "MANUAL" and mb_id and (pedido or val_dec > 0):
                 db.session.add(RascunhoRecebimentoDinheiro(
                     loja_id=loja_id,
                     data=data_ref,
+                    turno=turno_ref,
                     motoboy_id=int(mb_id),
                     numero_pedido=pedido,
-                    valor=val_dec
+                    valor=val_dec,
+                    retido_motoboy=retido,
+                    origem="MANUAL",
+                    status=status
                 ))
+            elif origem != "MANUAL" and rasc_id:
+                rec_pdv = RascunhoRecebimentoDinheiro.query.filter_by(id=int(rasc_id), loja_id=loja_id).first()
+                if rec_pdv:
+                    rec_pdv.retido_motoboy = retido
+                    if mb_id:
+                        rec_pdv.motoboy_id = int(mb_id)
         db.session.commit()
+
+    def sincronizar_rascunho_completo(self, loja_id: int, data_str: str, turno_str: str, payload_planilha: dict, itens_dinheiro: list):
+        loja = self.repo.get_loja_com_detalhes(loja_id)
+        data_ref = datetime.strptime(data_str, "%Y-%m-%d").date() if data_str else date.today()
+        turno_ref = self._normalizar_turno(loja, turno_str)
+
+        dados_salvar = {
+            "linhas": payload_planilha.get("linhas", {}),
+            "observacoes": payload_planilha.get("observacoes", "")
+        }
+        self.repo.salvar_rascunho_planilha(
+            loja_id, data_ref, turno_ref, json.dumps(dados_salvar, ensure_ascii=False)
+        )
+        self.sincronizar_rascunho_dinheiro(loja_id, data_str, turno_ref, itens_dinheiro)
+        return {"ok": True}
+
+    def adicionar_entrega_manual(self, loja_id: int, data_str: str, turno_str: str, motoboy_id: int, valor_str: str, numero_pedido: str = "", bairro: str = ""):
+        loja = self.repo.get_loja_com_detalhes(loja_id)
+        turno_ref = self._normalizar_turno(loja, turno_str)
+        data_ref = datetime.strptime(data_str, "%Y-%m-%d").date() if data_str else date.today()
+        valor_taxa = self._to_decimal(valor_str)
+
+        if not motoboy_id:
+            return {"success": False, "message": "Selecione um motoboy."}
+        if valor_taxa <= Decimal("0.00"):
+            return {"success": False, "message": "Informe o valor da entrega."}
+
+        entrega = self.repo.adicionar_entrega_manual(
+            loja_id=loja_id,
+            motoboy_id=int(motoboy_id),
+            data_ref=data_ref,
+            turno=turno_ref,
+            numero_pedido=(numero_pedido or "").strip() or None,
+            valor_taxa=valor_taxa,
+            bairro_ou_distancia=(bairro or "").strip() or None
+        )
+        return {"success": True, "entrega_id": entrega.id}
+
+    def remover_entrega_manual(self, loja_id: int, entrega_id: int):
+        ok = self.repo.remover_entrega_manual(loja_id, entrega_id)
+        return {"success": ok}
+
+    def sincronizar_pdv_motoboy(self, loja_id: int, data_str: str, turno_str: str, motoboy_id: int = None):
+        loja = self.repo.get_loja_com_detalhes(loja_id)
+        turno_ref = self._normalizar_turno(loja, turno_str)
+        data_ref = datetime.strptime(data_str, "%Y-%m-%d").date() if data_str else date.today()
+
+        entregas = self.repo.listar_entregas_dia_turno(loja_id, data_ref, turno_ref)
+        if motoboy_id:
+            entregas = [e for e in entregas if e.motoboy_id == int(motoboy_id)]
+
+        query_din = RascunhoRecebimentoDinheiro.query.filter_by(
+            loja_id=loja_id, data=data_ref, turno=turno_ref
+        ).filter(RascunhoRecebimentoDinheiro.status != "CANCELADO")
+        if motoboy_id:
+            query_din = query_din.filter_by(motoboy_id=int(motoboy_id))
+
+        recebimentos = query_din.all()
+
+        resumo_entregas = {}
+        for ent in entregas:
+            if ent.motoboy_id and ent.status_entrega in ("ATIVA", "CANCELADA_POS_SAIDA"):
+                item = resumo_entregas.setdefault(ent.motoboy_id, {"qtd": 0, "valor": 0.0})
+                item["qtd"] += 1
+                item["valor"] = round(item["valor"] + float(ent.valor_taxa or 0), 2)
+
+        lista_din = [
+            {
+                "id": r.id,
+                "motoboy_id": r.motoboy_id,
+                "numero_pedido": r.numero_pedido,
+                "valor": float(r.valor or 0),
+                "retido_motoboy": bool(r.retido_motoboy),
+                "origem": r.origem
+            }
+            for r in recebimentos
+        ]
+
+        return {
+            "success": True,
+            "pdv_tipo": loja.pdv_tipo,
+            "resumo_entregas": resumo_entregas,
+            "recebimentos_dinheiro": lista_din,
+            "total_entregas_encontradas": len(entregas),
+            "total_dinheiro_encontrado": len(lista_din)
+        }
 
     def salvar_fechamento(self, loja_id: int, form_data):
         data_str = form_data.get("data_fechamento")
         data_ref = datetime.strptime(data_str, "%Y-%m-%d").date()
 
         loja = self.repo.get_loja_com_detalhes(loja_id)
+        turno_ref = self._normalizar_turno(loja, form_data.get("turno_fechamento"))
         valor_encostada_padrao = Decimal(str(loja.valor_encostada_padrao or 0))
 
-        fechamento = self.repo.get_fechamento_por_data(loja_id, data_ref)
+        fechamento = self.repo.get_fechamento_por_data_e_turno(loja_id, data_ref, turno_ref)
         if not fechamento:
-            fechamento = FechamentoDiario(loja_id=loja_id, data=data_ref)
+            fechamento = FechamentoDiario(loja_id=loja_id, data=data_ref, turno=turno_ref)
             db.session.add(fechamento)
             db.session.flush()
         else:
@@ -179,8 +517,44 @@ class FechamentoService:
 
         fechamento.observacoes = form_data.get("observacoes", "").strip()
 
+        rec_mbs = form_data.getlist("rec_motoboy_id[]")
+        rec_pedidos = form_data.getlist("rec_pedido[]")
+        rec_valores = form_data.getlist("rec_valor[]")
+        rec_origens = form_data.getlist("rec_origem[]")
+        rec_status_list = form_data.getlist("rec_status[]")
+        rec_retidos = form_data.getlist("rec_retido[]")
+
+        retido_calculado_mb = {}
+        for idx, (mb_id, pedido, val) in enumerate(zip(rec_mbs, rec_pedidos, rec_valores)):
+            val_dec = self._to_decimal(val)
+            origem = rec_origens[idx] if idx < len(rec_origens) and rec_origens[idx] else "MANUAL"
+            status = rec_status_list[idx] if idx < len(rec_status_list) and rec_status_list[idx] else "CONFERIDO"
+            retido_flag = (rec_retidos[idx] == "1") if idx < len(rec_retidos) else False
+
+            if mb_id and pedido.strip() and val_dec > 0 and status != "CANCELADO":
+                mb_int = int(mb_id)
+                if retido_flag:
+                    retido_calculado_mb[mb_int] = retido_calculado_mb.get(mb_int, Decimal("0.00")) + val_dec
+                db.session.add(RecebimentoDinheiro(
+                    fechamento_id=fechamento.id,
+                    motoboy_id=mb_int,
+                    numero_pedido=pedido.strip(),
+                    valor=val_dec,
+                    retido_motoboy=retido_flag,
+                    origem=origem,
+                    status=status
+                ))
+
         faixas = self.repo.get_faixas_ativas(loja_id)
         motoboys = self.repo.get_motoboys_ativos(loja_id)
+
+        entregas_turno = self.repo.listar_entregas_dia_turno(loja_id, data_ref, turno_ref)
+        entregas_por_mb = {}
+        for ent in entregas_turno:
+            if ent.motoboy_id and ent.status_entrega in ("ATIVA", "CANCELADA_POS_SAIDA"):
+                info = entregas_por_mb.setdefault(ent.motoboy_id, {"qtd": 0, "valor": Decimal("0.00")})
+                info["qtd"] += 1
+                info["valor"] += Decimal(str(ent.valor_taxa or 0))
 
         for mb in motoboys:
             prefix = f"mb_{mb.id}_"
@@ -188,31 +562,38 @@ class FechamentoService:
             encostada_opcao = form_data.get(f"{prefix}encostada", "nao")
             encostada = valor_encostada_padrao if encostada_opcao == "sim" else Decimal("0.00")
 
-            haver_anterior = Decimal(str(self.repo.get_ultimo_haver_motoboy(mb.id, data_ref)))
+            haver_anterior = Decimal(str(self.repo.get_ultimo_haver_motoboy(mb.id, data_ref, turno_ref)))
 
             extra = self._to_decimal(form_data.get(f"{prefix}extra"))
             consumo = self._to_decimal(form_data.get(f"{prefix}consumo"))
+            motoboy_reteve = retido_calculado_mb.get(mb.id, self._to_decimal(form_data.get(f"{prefix}motoboy_reteve")))
             valor_pago = self._to_decimal(form_data.get(f"{prefix}valor_pago"))
             forma_pagamento = form_data.get(f"{prefix}forma_pagamento", "Pix")
             valor_pago_2 = self._to_decimal(form_data.get(f"{prefix}valor_pago_2"))
             forma_pagamento_2 = form_data.get(f"{prefix}forma_pagamento_2") if valor_pago_2 > 0 else None
 
-            total_entregas = Decimal("0.00")
+            total_faixas = Decimal("0.00")
             itens_faixa = []
 
-            for f in faixas:
-                qtd = int(form_data.get(f"{prefix}faixa_{f.id}") or 0)
-                valor_unit = Decimal(str(f.valor))
-                total_entregas += valor_unit * qtd
+            if loja.modo_calculo == "FAIXAS":
+                for f in faixas:
+                    qtd = int(form_data.get(f"{prefix}faixa_{f.id}") or 0)
+                    valor_unit = Decimal(str(f.valor))
+                    total_faixas += valor_unit * qtd
 
-                itens_faixa.append(AcertoItemFaixa(
-                    faixa_tarifa_id=f.id,
-                    descricao_snapshot=f.descricao,
-                    valor_unitario_snapshot=valor_unit,
-                    quantidade=qtd
-                ))
+                    itens_faixa.append(AcertoItemFaixa(
+                        faixa_tarifa_id=f.id,
+                        descricao_snapshot=f.descricao,
+                        valor_unitario_snapshot=valor_unit,
+                        quantidade=qtd
+                    ))
 
-            total_a_pagar = total_entregas + encostada + extra + haver_anterior - consumo
+            info_avulsas = entregas_por_mb.get(mb.id, {"qtd": 0, "valor": Decimal("0.00")})
+            qtd_avulsas = info_avulsas["qtd"]
+            val_avulsas = info_avulsas["valor"]
+
+            total_entregas = total_faixas + val_avulsas
+            total_a_pagar = total_entregas + encostada + extra + haver_anterior - consumo - motoboy_reteve
             novo_haver = total_a_pagar - (valor_pago + valor_pago_2)
 
             acerto = AcertoMotoboy(
@@ -221,7 +602,10 @@ class FechamentoService:
                 encostada=encostada,
                 extra=extra,
                 consumo=consumo,
+                motoboy_reteve=motoboy_reteve,
                 haver_anterior=haver_anterior,
+                qtd_entregas_avulsas=qtd_avulsas,
+                valor_entregas_avulsas=val_avulsas,
                 total_a_pagar=total_a_pagar,
                 valor_pago=valor_pago,
                 forma_pagamento=forma_pagamento,
@@ -232,125 +616,146 @@ class FechamentoService:
             )
             db.session.add(acerto)
 
-        rec_mbs = form_data.getlist("rec_motoboy_id[]")
-        rec_pedidos = form_data.getlist("rec_pedido[]")
-        rec_valores = form_data.getlist("rec_valor[]")
-
-        for mb_id, pedido, val in zip(rec_mbs, rec_pedidos, rec_valores):
-            val_dec = self._to_decimal(val)
-            if mb_id and pedido.strip() and val_dec > 0:
-                db.session.add(RecebimentoDinheiro(
-                    fechamento_id=fechamento.id,
-                    motoboy_id=int(mb_id),
-                    numero_pedido=pedido.strip(),
-                    valor=val_dec
-                ))
-
-        RascunhoRecebimentoDinheiro.query.filter_by(loja_id=loja_id, data=data_ref).delete()
+        RascunhoRecebimentoDinheiro.query.filter_by(loja_id=loja_id, data=data_ref, turno=turno_ref).delete()
+        self.repo.limpar_rascunho_planilha(loja_id, data_ref, turno_ref)
         db.session.commit()
-        return {"success": True, "data": data_str}
+        return {"success": True, "data": data_str, "turno": turno_ref}
 
-
-    def gerar_pdf_fechamento(self, loja_id: int, data_str: str = None) -> bytes:
-        dados = self.montar_planilha_dia(loja_id, data_str)
-        loja = self.repo.get_loja_com_detalhes(loja_id)
-        faixas = dados["faixas"]
+    def gerar_pdf_fechamento(self, loja_id: int, data_str: str = None, turno_str: str = None) -> bytes:
+        dados = self.montar_planilha_dia(loja_id, data_str, turno_str)
+        loja = dados["loja"]
+        faixas = dados["faixas"] if dados["modo_calculo"] == "FAIXAS" else []
         linhas = dados["linhas"]
         recebimentos = dados["recebimentos"]
+        turno_label = f" | Turno: {dados['turno_ref']}" if dados["trabalha_turnos"] else ""
 
-        pdf = FPDF(orientation="L", unit="mm", format="A4")
-        pdf.set_auto_page_break(auto=True, margin=10)
+        cnpj_texto = f" | CNPJ: {loja.cnpj}" if getattr(loja, "cnpj", None) else ""
+        texto_rodape = f"PagMoto - {loja.nome}{cnpj_texto} | Documento gerado em {datetime.now().strftime('%d/%m/%Y %H:%M')}"
+
+        class PDFComRodape(FPDF):
+            def footer(self):
+                self.set_y(-10)
+                self.set_font("Helvetica", "I", 7.5)
+                self.set_text_color(110, 110, 110)
+                self.cell(0, 5, f"{texto_rodape}   -   Pagina {self.page_no()}/{{nb}}", align="C")
+
+        pdf = PDFComRodape(orientation="L", unit="mm", format="A4")
+        pdf.alias_nb_pages()
+        pdf.set_auto_page_break(auto=True, margin=14)
         pdf.add_page()
 
-        # Cabeçalho
         pdf.set_font("Helvetica", "B", 14)
-        pdf.cell(0, 8, f"PagMoto - Fechamento Diario ({loja.nome})", ln=True)
+        pdf.cell(0, 8, f"PagMoto - Fechamento ({loja.nome})", ln=True)
         pdf.set_font("Helvetica", "", 10)
-        pdf.cell(0, 6, f"Data de Referencia: {dados['data_formatada']}", ln=True)
+        pdf.cell(0, 6, f"Data: {dados['data_formatada']}{turno_label} | Modo: {dados['modo_calculo']}", ln=True)
         pdf.ln(3)
 
-        # Larguras dinâmicas das colunas (Total A4 Paisagem útil = ~277mm)
-        larg_nome = 38
-        larg_faixa = min(18, int(90 / max(len(faixas), 1)))
-        larg_enc = 20
-        larg_cons = 20
-        larg_hav_ant = 22
-        larg_tot = 24
-        larg_pago = 24
-        larg_forma = 18
-        larg_novo_hav = 23
+        larg_nome = 34
+        larg_faixa = min(15, int(68 / max(len(faixas), 1))) if faixas else 0
+        larg_avulsa = 20 if not faixas else 0
+        larg_enc = 16
+        larg_ext = 15
+        larg_cons = 16
+        larg_ret = 17
+        larg_hav_ant = 20
+        larg_tot = 20
+        larg_pago = 20
+        larg_saldo = 28
 
-        # Cabeçalho da Tabela
         pdf.set_fill_color(33, 37, 41)
         pdf.set_text_color(255, 255, 255)
-        pdf.set_font("Helvetica", "B", 8)
+        pdf.set_font("Helvetica", "B", 7.5)
 
         pdf.cell(larg_nome, 7, "Motoboy", border=1, fill=True)
-        for f in faixas:
-            pdf.cell(larg_faixa, 7, f.descricao[:10], border=1, align="C", fill=True)
+        if faixas:
+            for f in faixas:
+                pdf.cell(larg_faixa, 7, f.descricao[:9], border=1, align="C", fill=True)
+        else:
+            pdf.cell(larg_avulsa, 7, "Entregas", border=1, align="R", fill=True)
+
         pdf.cell(larg_enc, 7, "Encost.", border=1, align="R", fill=True)
+        pdf.cell(larg_ext, 7, "Extra", border=1, align="R", fill=True)
         pdf.cell(larg_cons, 7, "Consumo", border=1, align="R", fill=True)
-        pdf.cell(larg_hav_ant, 7, "Haver Ant.", border=1, align="R", fill=True)
+        pdf.cell(larg_ret, 7, "Reteve", border=1, align="R", fill=True)
+        pdf.cell(larg_hav_ant, 7, "Saldo Ant.", border=1, align="R", fill=True)
         pdf.cell(larg_tot, 7, "Total Pagar", border=1, align="R", fill=True)
         pdf.cell(larg_pago, 7, "Valor Pago", border=1, align="R", fill=True)
-        pdf.cell(larg_forma, 7, "Forma", border=1, align="C", fill=True)
-        pdf.cell(larg_novo_hav, 7, "Novo Haver", border=1, align="R", fill=True, ln=True)
+        pdf.cell(larg_saldo, 7, "Saldo Final", border=1, align="C", fill=True, ln=True)
 
-        # Linhas dos Motoboys
         pdf.set_text_color(0, 0, 0)
-        pdf.set_font("Helvetica", "", 8)
+        pdf.set_font("Helvetica", "", 7.5)
 
         soma_pagar = 0.0
         soma_pago = 0.0
-        soma_haver = 0.0
 
         for item in linhas:
             mb = item["motoboy"]
             qtds = item["qtds"]
-            total_entregas = sum(float(f.valor) * qtds.get(f.id, 0) for f in faixas)
-            total_pagar = total_entregas + item["encostada"] + item["haver_anterior"] - item["consumo"]
-            novo_haver = total_pagar - item["valor_pago"]
+            total_faixas = sum(float(f.valor) * qtds.get(f.id, 0) for f in faixas)
+            total_entregas = total_faixas + item.get("valor_entregas_avulsas", 0.0)
+            reteve = item.get("motoboy_reteve", 0.0)
+            total_pagar = total_entregas + item["encostada"] + item.get("extra", 0.0) + item["haver_anterior"] - item["consumo"] - reteve
+            pago_total = item["valor_pago"] + item.get("valor_pago_2", 0.0)
+            novo_haver = total_pagar - pago_total
 
             soma_pagar += total_pagar
-            soma_pago += item["valor_pago"]
-            soma_haver += novo_haver
+            soma_pago += pago_total
 
-            pdf.cell(larg_nome, 6, mb.nome[:20], border=1)
-            for f in faixas:
-                pdf.cell(larg_faixa, 6, str(qtds.get(f.id, 0)), border=1, align="C")
+            if novo_haver > 0.005:
+                saldo_txt = f"Loja Deve: {novo_haver:.2f}"
+            elif novo_haver < -0.005:
+                saldo_txt = f"Moto Deve: {abs(novo_haver):.2f}"
+            else:
+                saldo_txt = "Quitado"
+
+            pdf.cell(larg_nome, 6, mb.nome[:17], border=1)
+            if faixas:
+                for f in faixas:
+                    pdf.cell(larg_faixa, 6, str(qtds.get(f.id, 0)), border=1, align="C")
+            else:
+                pdf.cell(larg_avulsa, 6, f"{item.get('qtd_entregas_avulsas', 0)}x ({item.get('valor_entregas_avulsas', 0):.2f})", border=1, align="R")
+
             pdf.cell(larg_enc, 6, f"{item['encostada']:.2f}", border=1, align="R")
+            pdf.cell(larg_ext, 6, f"{item.get('extra', 0):.2f}", border=1, align="R")
             pdf.cell(larg_cons, 6, f"{item['consumo']:.2f}", border=1, align="R")
+            pdf.cell(larg_ret, 6, f"{reteve:.2f}", border=1, align="R")
             pdf.cell(larg_hav_ant, 6, f"{item['haver_anterior']:.2f}", border=1, align="R")
-            pdf.set_font("Helvetica", "B", 8)
+            pdf.set_font("Helvetica", "B", 7.5)
             pdf.cell(larg_tot, 6, f"{total_pagar:.2f}", border=1, align="R")
-            pdf.set_font("Helvetica", "", 8)
-            pdf.cell(larg_pago, 6, f"{item['valor_pago']:.2f}", border=1, align="R")
-            pdf.cell(larg_forma, 6, str(item["forma_pagamento"])[:8], border=1, align="C")
-            pdf.cell(larg_novo_hav, 6, f"{novo_haver:.2f}", border=1, align="R", ln=True)
+            pdf.set_font("Helvetica", "", 7.5)
+            pdf.cell(larg_pago, 6, f"{pago_total:.2f}", border=1, align="R")
+            pdf.cell(larg_saldo, 6, saldo_txt, border=1, align="C", ln=True)
 
-        # Rodapé de Totais
-        larg_antes_totais = larg_nome + (larg_faixa * len(faixas)) + larg_enc + larg_cons + larg_hav_ant
-        pdf.set_font("Helvetica", "B", 8)
+        larg_meio = (larg_faixa * len(faixas)) if faixas else larg_avulsa
+        larg_antes_totais = larg_nome + larg_meio + larg_enc + larg_ext + larg_cons + larg_ret + larg_hav_ant
+        pdf.set_font("Helvetica", "B", 7.5)
         pdf.set_fill_color(240, 240, 240)
-        pdf.cell(larg_antes_totais, 7, "TOTAIS DO DIA (R$)", border=1, align="R", fill=True)
+        pdf.cell(larg_antes_totais, 7, "TOTAIS DO TURNO (R$)", border=1, align="R", fill=True)
         pdf.cell(larg_tot, 7, f"{soma_pagar:.2f}", border=1, align="R", fill=True)
         pdf.cell(larg_pago, 7, f"{soma_pago:.2f}", border=1, align="R", fill=True)
-        pdf.cell(larg_forma, 7, "-", border=1, align="C", fill=True)
-        pdf.cell(larg_novo_hav, 7, f"{soma_haver:.2f}", border=1, align="R", fill=True, ln=True)
+        pdf.cell(larg_saldo, 7, "-", border=1, align="C", fill=True, ln=True)
 
-        # Recebimentos em Dinheiro e Observações
         if recebimentos:
             pdf.ln(5)
             pdf.set_font("Helvetica", "B", 9)
             pdf.cell(0, 6, "Recebimentos em Dinheiro (Pedidos):", ln=True)
             pdf.set_font("Helvetica", "", 8)
-            total_din = 0.0
+            total_caixa = 0.0
+            total_retido = 0.0
             for r in recebimentos:
+                if getattr(r, "status", "CONFERIDO") == "CANCELADO":
+                    continue
                 val = float(r.valor)
-                total_din += val
-                pdf.cell(0, 5, f"- {r.motoboy.nome} | Pedido: {r.numero_pedido} | R$ {val:.2f}", ln=True)
+                ret = getattr(r, "retido_motoboy", False)
+                if ret:
+                    total_retido += val
+                    tag = "[RETIDO PELO MOTOBOY]"
+                else:
+                    total_caixa += val
+                    tag = "[ENTREGAR NO CAIXA]"
+                pdf.cell(0, 5, f"- {r.motoboy.nome} | Pedido: {r.numero_pedido} | R$ {val:.2f} {tag}", ln=True)
             pdf.set_font("Helvetica", "B", 8)
-            pdf.cell(0, 6, f"Total Dinheiro Recebido: R$ {total_din:.2f}", ln=True)
+            pdf.cell(0, 6, f"Total a Recolher no Caixa: R$ {total_caixa:.2f} | Total Retido pelos Motoboys: R$ {total_retido:.2f}", ln=True)
 
         if dados["observacoes"]:
             pdf.ln(4)
@@ -370,19 +775,19 @@ class MotoboyService:
     def listar(self, loja_id: int):
         return self.repo.listar_todos_por_loja(loja_id)
 
-    def cadastrar(self, loja_id: int, nome: str, telefone: str, chave_pix: str):
+    def cadastrar(self, loja_id: int, nome: str, telefone: str, chave_pix: str, codigo_externo_pdv: str = None):
         if not nome or not nome.strip():
             return {"success": False, "message": "O nome do motoboy é obrigatório."}
-        self.repo.criar(loja_id, nome, telefone, chave_pix)
+        self.repo.criar(loja_id, nome, telefone, chave_pix, codigo_externo_pdv)
         return {"success": True, "message": "Motoboy cadastrado com sucesso!"}
 
-    def editar(self, loja_id: int, motoboy_id: int, nome: str, telefone: str, chave_pix: str):
+    def editar(self, loja_id: int, motoboy_id: int, nome: str, telefone: str, chave_pix: str, codigo_externo_pdv: str = None):
         motoboy = self.repo.get_by_id_e_loja(motoboy_id, loja_id)
         if not motoboy:
             return {"success": False, "message": "Motoboy não encontrado."}
         if not nome or not nome.strip():
             return {"success": False, "message": "O nome do motoboy é obrigatório."}
-        self.repo.atualizar(motoboy, nome, telefone, chave_pix)
+        self.repo.atualizar(motoboy, nome, telefone, chave_pix, codigo_externo_pdv)
         return {"success": True, "message": "Dados atualizados com sucesso!"}
 
     def alternar_ativo(self, loja_id: int, motoboy_id: int):
@@ -411,7 +816,6 @@ class MotoboyService:
         return {"success": True, "message": f"Novo link gerado para {motoboy.nome}! O link antigo foi bloqueado."}
 
 
-
 class ConfiguracaoService:
     def __init__(self):
         self.repo = ConfiguracaoRepository()
@@ -421,7 +825,26 @@ class ConfiguracaoService:
         faixas = self.repo.listar_faixas_por_loja(loja_id)
         return {"loja": loja, "faixas": faixas}
 
-    def salvar_dados_loja(self, loja_id: int, nome: str, encostada_str: str):
+    def carregar_dados_integracao(self, loja_id: int, base_url: str):
+        loja = self.repo.get_loja(loja_id)
+        webhook_repo = WebhookRepository()
+        logs = webhook_repo.listar_logs_loja(loja_id, limite=25)
+        return {
+            "loja": loja,
+            "base_url": base_url,
+            "logs": logs
+        }
+
+    def salvar_dados_loja(
+        self,
+        loja_id: int,
+        nome: str,
+        encostada_str: str,
+        cnpj: str = None,
+        modo_calculo: str = None,
+        trabalha_turnos: bool = None,
+        reter_dinheiro_automatico: bool = None
+    ):
         loja = self.repo.get_loja(loja_id)
         if not loja:
             return {"success": False, "message": "Loja não encontrada."}
@@ -432,8 +855,33 @@ class ConfiguracaoService:
         if valor_encostada < Decimal("0.00"):
             return {"success": False, "message": "O valor da encostada não pode ser negativo."}
 
-        self.repo.atualizar_loja(loja, nome, valor_encostada)
+        if cnpj is not None:
+            loja.cnpj = cnpj.strip() or None
+        if reter_dinheiro_automatico is not None:
+            loja.reter_dinheiro_automatico = bool(reter_dinheiro_automatico)
+
+        self.repo.atualizar_loja(
+            loja=loja,
+            nome=nome,
+            valor_encostada=valor_encostada,
+            modo_calculo=modo_calculo,
+            trabalha_turnos=trabalha_turnos
+        )
         return {"success": True, "message": "Dados da loja atualizados com sucesso!"}
+
+    def salvar_integracao_pdv(self, loja_id: int, pdv_tipo: str, pdv_id_loja: str, pdv_token_api: str):
+        loja = self.repo.get_loja(loja_id)
+        if not loja:
+            return {"success": False, "message": "Loja não encontrada."}
+        self.repo.atualizar_integracao_pdv(loja, pdv_tipo, pdv_id_loja, pdv_token_api)
+        return {"success": True, "message": "Configurações de integração salvas com sucesso!"}
+
+    def regenerar_token_webhook(self, loja_id: int):
+        loja = self.repo.get_loja(loja_id)
+        if not loja:
+            return {"success": False, "message": "Loja não encontrada."}
+        self.repo.regenerar_token_webhook(loja)
+        return {"success": True, "message": "Novo token de webhook gerado com sucesso!"}
 
     def adicionar_faixa(self, loja_id: int, descricao: str, valor_str: str, ordem_str: str):
         if not descricao or not descricao.strip():
@@ -497,44 +945,50 @@ class HistoricoService:
         total_geral_haver = Decimal("0.00")
         total_geral_dinheiro = Decimal("0.00")
 
-        # Visão 1: Extrato individual de um motoboy específico
         if motoboy_id > 0:
             motoboy_selecionado = self.repo.get_motoboy_da_loja(motoboy_id, loja_id)
             if motoboy_selecionado:
                 acertos = self.repo.listar_extrato_motoboy(loja_id, motoboy_id, data_inicio, data_fim)
                 for ac in acertos:
-                    qtd_entregas = sum(item.quantidade for item in ac.itens_faixa)
+                    qtd_entregas = sum(item.quantidade for item in ac.itens_faixa) + int(ac.qtd_entregas_avulsas or 0)
+                    pago_total = Decimal(str(ac.valor_pago or 0)) + Decimal(str(ac.valor_pago_2 or 0))
                     extrato_motoboy.append({
                         "data": ac.fechamento.data,
+                        "turno": ac.fechamento.turno,
                         "qtd_entregas": qtd_entregas,
                         "encostada": ac.encostada,
+                        "extra": ac.extra or Decimal("0.00"),
                         "consumo": ac.consumo,
                         "haver_anterior": ac.haver_anterior,
                         "total_a_pagar": ac.total_a_pagar,
-                        "valor_pago": ac.valor_pago,
+                        "valor_pago": pago_total,
                         "forma_pagamento": ac.forma_pagamento,
                         "novo_haver": ac.novo_haver
                     })
-                    total_geral_pago += Decimal(str(ac.valor_pago or 0))
+                    total_geral_pago += pago_total
                 if acertos:
-                    # O saldo haver atual dele é o novo_haver do fechamento mais recente
                     total_geral_haver = Decimal(str(acertos[0].novo_haver or 0))
-
-        # Visão 2: Histórico geral por dias fechados
         else:
             fechamentos = self.repo.listar_fechamentos(loja_id, data_inicio, data_fim)
             for fech in fechamentos:
-                soma_pago = sum((Decimal(str(l.valor_pago or 0)) for l in fech.linhas), Decimal("0.00"))
+                soma_pago = sum(
+                    (Decimal(str(l.valor_pago or 0)) + Decimal(str(l.valor_pago_2 or 0)) for l in fech.linhas),
+                    Decimal("0.00")
+                )
                 soma_haver = sum((Decimal(str(l.novo_haver or 0)) for l in fech.linhas), Decimal("0.00"))
-                soma_dinheiro = sum((Decimal(str(r.valor or 0)) for r in fech.recebimentos), Decimal("0.00"))
+                soma_dinheiro = sum(
+                    (Decimal(str(r.valor or 0)) for r in fech.recebimentos if getattr(r, "status", "CONFERIDO") != "CANCELADO"),
+                    Decimal("0.00")
+                )
                 total_entregas = sum(
-                    sum(item.quantidade for item in l.itens_faixa)
+                    sum(item.quantidade for item in l.itens_faixa) + int(l.qtd_entregas_avulsas or 0)
                     for l in fech.linhas
                 )
 
                 fechamentos_resumo.append({
                     "id": fech.id,
                     "data": fech.data,
+                    "turno": fech.turno,
                     "qtd_motoboys": len(fech.linhas),
                     "total_entregas": total_entregas,
                     "total_pago": soma_pago,
@@ -574,16 +1028,17 @@ class HistoricoService:
         total_pago = Decimal("0.00")
 
         for ac in acertos:
-            qtd_entregas = sum(item.quantidade for item in ac.itens_faixa)
+            qtd_entregas = sum(item.quantidade for item in ac.itens_faixa) + int(ac.qtd_entregas_avulsas or 0)
             valor_entregas = sum(
                 (Decimal(str(item.quantidade)) * Decimal(str(item.valor_unitario_snapshot)))
                 for item in ac.itens_faixa
-            )
+            ) + Decimal(str(ac.valor_entregas_avulsas or 0))
             pago_1 = Decimal(str(ac.valor_pago or 0))
             pago_2 = Decimal(str(ac.valor_pago_2 or 0))
 
             extrato.append({
                 "data": ac.fechamento.data,
+                "turno": ac.fechamento.turno,
                 "qtd_entregas": qtd_entregas,
                 "valor_entregas": valor_entregas,
                 "encostada": ac.encostada,
@@ -608,3 +1063,270 @@ class HistoricoService:
             "saldo_haver_atual": saldo_haver_atual,
             "total_pago_acumulado": total_pago
         }
+
+
+class WebhookService:
+    """
+    Motor único de processamento de webhooks (Padrão Adapter) para Saipos,
+    Anota AI, Cardápio Web, Menu Integrado e rota genérica.
+    """
+    def __init__(self):
+        self.repo = WebhookRepository()
+
+    def _to_decimal(self, valor) -> Decimal:
+        if valor is None or valor == "":
+            return Decimal("0.00")
+        limpo = str(valor).strip().replace("R$", "").replace(" ", "")
+        if "," in limpo and "." in limpo:
+            limpo = limpo.replace(".", "").replace(",", ".")
+        elif "," in limpo:
+            limpo = limpo.replace(",", ".")
+        try:
+            return Decimal(limpo).quantize(Decimal("0.01"))
+        except Exception:
+            return Decimal("0.00")
+
+    def _resolver_motoboy(self, loja_id: int, nome_ou_codigo: str):
+        motoboys = Motoboy.query.filter_by(loja_id=loja_id, ativo=True).all()
+        if not motoboys:
+            return None
+        if not nome_ou_codigo:
+            return motoboys[0] if len(motoboys) == 1 else None
+
+        return self.repo.localizar_motoboy_loja(loja_id, nome_ou_codigo)
+
+    def _turno_atual(self, loja: Loja) -> str:
+        if not loja.trabalha_turnos:
+            return "UNICO"
+        return "DIA" if datetime.now().hour < 18 else "NOITE"
+
+    def receber_webhook(self, pdv: str, token: str, payload: dict):
+        pdv_upper = (pdv or "GENERICO").strip().upper()
+        payload_str = json.dumps(payload, ensure_ascii=False) if isinstance(payload, dict) else str(payload)
+
+        if pdv_upper == "SAIPOS":
+            dados = self.adaptar_payload_saipos(payload)
+        elif pdv_upper == "ANOTAAI":
+            dados = self.adaptar_payload_anotaai(payload)
+        elif pdv_upper == "CARDAPIOWEB":
+            dados = self.adaptar_payload_cardapioweb(payload)
+        elif pdv_upper == "MENUINTEGRADO":
+            dados = self.adaptar_payload_menuintegrado(payload)
+        else:
+            dados = self.adaptar_payload_generico(payload)
+
+        return self.processar_entrega_externa(token, pdv_upper, dados, payload_str)
+
+    def processar_entrega_externa(self, token: str, pdv: str, dados_padronizados: dict, payload_bruto: str = ""):
+        loja = self.repo.get_loja_por_token_webhook(token)
+        if not loja or not loja.ativo:
+            self.repo.registrar_log(
+                loja_id=None, pdv=pdv, evento="AUTH", pedido_externo_id=None,
+                status_processamento="ERRO", mensagem="Token de webhook inválido ou loja inativa.",
+                payload_resumo=payload_bruto
+            )
+            return {"ok": False, "status": "token_invalido"}, 401
+
+        pedido_externo_id = str(dados_padronizados.get("pedido_externo_id") or "").strip()
+        numero_pedido = str(dados_padronizados.get("numero_pedido") or pedido_externo_id).strip()
+        status_raw = str(dados_padronizados.get("status") or "").strip().upper()
+        valor_taxa = self._to_decimal(dados_padronizados.get("valor_taxa"))
+        pagamento_dinheiro = bool(dados_padronizados.get("pagamento_dinheiro", False))
+        valor_dinheiro = self._to_decimal(dados_padronizados.get("valor_dinheiro"))
+        entregador_nome = str(dados_padronizados.get("motoboy_nome") or "").strip()
+        bairro = str(dados_padronizados.get("bairro") or "").strip()
+
+        if not pedido_externo_id:
+            self.repo.registrar_log(
+                loja_id=loja.id, pdv=pdv, evento=status_raw, pedido_externo_id=None,
+                status_processamento="IGNORADO", mensagem="Payload sem pedido_externo_id.",
+                payload_resumo=payload_bruto
+            )
+            return {"ok": True, "status": "ignorado_sem_id"}, 200
+
+        entrega_existente = self.repo.get_entrega_por_pedido_externo(loja.id, pedido_externo_id)
+        rasc_dinheiro = self.repo.get_rascunho_dinheiro_por_pedido_externo(loja.id, pedido_externo_id)
+
+        status_cancelados = {"CANCELADO", "CANCELED", "CANCELLED", "DEVOLVIDO", "REJEITADO"}
+        status_despachados = {"DESPACHADO", "DISPATCHED", "ENTREGUE", "DELIVERED", "FINALIZADO", "FINISHED", "SAIU_PARA_ENTREGA"}
+
+        if status_raw in status_cancelados:
+            if not entrega_existente:
+                self.repo.registrar_log(
+                    loja_id=loja.id, pdv=pdv, evento=status_raw, pedido_externo_id=pedido_externo_id,
+                    status_processamento="IGNORADO", mensagem="Pedido cancelado antes da saída.",
+                    payload_resumo=payload_bruto
+                )
+                return {"ok": True, "status": "cancelado_antes_saida"}, 200
+
+            entrega_existente.status_entrega = "CANCELADA_POS_SAIDA"
+            if rasc_dinheiro:
+                rasc_dinheiro.status = "CANCELADO"
+            db.session.commit()
+
+            self.repo.registrar_log(
+                loja_id=loja.id, pdv=pdv, evento=status_raw, pedido_externo_id=pedido_externo_id,
+                status_processamento="PROCESSADO", mensagem="Cancelado pós-saída: tele mantida, dinheiro cancelado.",
+                payload_resumo=payload_bruto
+            )
+            return {"ok": True, "status": "cancelado_pos_saida"}, 200
+
+        if status_raw and status_raw not in status_despachados:
+            self.repo.registrar_log(
+                loja_id=loja.id, pdv=pdv, evento=status_raw, pedido_externo_id=pedido_externo_id,
+                status_processamento="IGNORADO", mensagem=f"Status intermediário ({status_raw}) aguardando despacho.",
+                payload_resumo=payload_bruto
+            )
+            return {"ok": True, "status": "aguardando_despacho"}, 200
+
+        motoboy = self._resolver_motoboy(loja.id, entregador_nome)
+        if entrega_existente:
+            if motoboy and entrega_existente.motoboy_id != motoboy.id:
+                entrega_existente.motoboy_id = motoboy.id
+                entrega_existente.nome_entregador_externo = entregador_nome or entrega_existente.nome_entregador_externo
+                if rasc_dinheiro:
+                    rasc_dinheiro.motoboy_id = motoboy.id
+                db.session.commit()
+                self.repo.registrar_log(
+                    loja_id=loja.id, pdv=pdv, evento=status_raw or "UPDATE", pedido_externo_id=pedido_externo_id,
+                    status_processamento="PROCESSADO", mensagem="Motoboy atualizado no pedido existente.",
+                    payload_resumo=payload_bruto
+                )
+                return {"ok": True, "status": "motoboy_atualizado"}, 200
+
+            self.repo.registrar_log(
+                loja_id=loja.id, pdv=pdv, evento=status_raw or "DUPLICATE", pedido_externo_id=pedido_externo_id,
+                status_processamento="DUPLICADO", mensagem="Evento duplicado ignorado com segurança.",
+                payload_resumo=payload_bruto
+            )
+            return {"ok": True, "status": "ja_processado"}, 200
+
+        data_hoje = date.today()
+        turno_atual = self._turno_atual(loja)
+
+        nova_entrega = EntregaTele(
+            loja_id=loja.id,
+            motoboy_id=motoboy.id if motoboy else None,
+            data=data_hoje,
+            turno=turno_atual,
+            numero_pedido=numero_pedido,
+            pedido_externo_id=pedido_externo_id,
+            origem=pdv,
+            valor_taxa=valor_taxa,
+            bairro_ou_distancia=bairro or None,
+            nome_entregador_externo=entregador_nome or None,
+            status_entrega="ATIVA"
+        )
+        db.session.add(nova_entrega)
+
+        if pagamento_dinheiro and valor_dinheiro > Decimal("0.00") and motoboy:
+            db.session.add(RascunhoRecebimentoDinheiro(
+                loja_id=loja.id,
+                data=data_hoje,
+                turno=turno_atual,
+                motoboy_id=motoboy.id,
+                numero_pedido=numero_pedido,
+                valor=valor_dinheiro,
+                retido_motoboy=bool(getattr(loja, "reter_dinheiro_automatico", False)),
+                origem=pdv,
+                pedido_externo_id=pedido_externo_id,
+                status="PENDENTE"
+            ))
+
+        db.session.commit()
+
+        self.repo.registrar_log(
+            loja_id=loja.id, pdv=pdv, evento=status_raw or "DESPACHADO", pedido_externo_id=pedido_externo_id,
+            status_processamento="PROCESSADO",
+            mensagem=f"Entrega lançada ({motoboy.nome if motoboy else 'Sem motoboy vinculado'}).",
+            payload_resumo=payload_bruto
+        )
+        return {"ok": True, "status": "processado"}, 200
+
+    # --- ADAPTADORES LEVES POR PDV ---
+
+    def adaptar_payload_saipos(self, payload: dict) -> dict:
+        data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+        delivery = data.get("delivery") or {}
+        courier = data.get("courier") or delivery.get("courier") or {}
+        payments = data.get("payments") or []
+
+        pagamento_dinheiro = False
+        valor_dinheiro = Decimal("0.00")
+        for pg in payments:
+            tipo = str(pg.get("type") or pg.get("method") or pg.get("description") or "").upper()
+            if "DINHEIRO" in tipo or "CASH" in tipo or "MONEY" in tipo:
+                pagamento_dinheiro = True
+                valor_dinheiro += self._to_decimal(pg.get("amount") or pg.get("value") or data.get("total_amount"))
+
+        return {
+            "pedido_externo_id": data.get("order_id") or data.get("id") or payload.get("order_id"),
+            "numero_pedido": data.get("display_id") or data.get("order_number") or data.get("order_id") or data.get("id"),
+            "status": payload.get("event") or data.get("status") or payload.get("status") or "DESPACHADO",
+            "valor_taxa": data.get("delivery_fee") or delivery.get("fee") or data.get("taxa_entrega") or 0,
+            "motoboy_nome": courier.get("name") or data.get("courier_name") or data.get("entregador") or "",
+            "bairro": delivery.get("neighborhood") or data.get("neighborhood") or "",
+            "pagamento_dinheiro": pagamento_dinheiro,
+            "valor_dinheiro": valor_dinheiro
+        }
+
+    def adaptar_payload_anotaai(self, payload: dict) -> dict:
+        order = payload.get("order") if isinstance(payload.get("order"), dict) else payload
+        motoboy_obj = order.get("motoboy") or order.get("deliveryMan") or {}
+        pagamento = str(order.get("paymentMethod") or order.get("payment") or "").upper()
+        eh_dinheiro = "DINHEIRO" in pagamento or "MONEY" in pagamento or "CASH" in pagamento
+        return {
+            "pedido_externo_id": order.get("_id") or order.get("id") or order.get("orderId"),
+            "numero_pedido": order.get("shortReference") or order.get("numPedido") or order.get("_id"),
+            "status": payload.get("event") or order.get("status") or "DESPACHADO",
+            "valor_taxa": order.get("deliveryPrice") or order.get("deliveryFee") or 0,
+            "motoboy_nome": motoboy_obj.get("name") if isinstance(motoboy_obj, dict) else str(motoboy_obj or ""),
+            "bairro": (order.get("address") or {}).get("neighborhood", ""),
+            "pagamento_dinheiro": eh_dinheiro,
+            "valor_dinheiro": order.get("total") or order.get("totalPrice") or 0
+        }
+
+    def adaptar_payload_cardapioweb(self, payload: dict) -> dict:
+        order = payload.get("order") if isinstance(payload.get("order"), dict) else payload
+        motoboy_obj = order.get("deliveryman") or order.get("courier") or {}
+        pagamento = str(order.get("payment_method") or "").upper()
+        eh_dinheiro = "DINHEIRO" in pagamento or "CASH" in pagamento
+        return {
+            "pedido_externo_id": order.get("id") or order.get("uuid"),
+            "numero_pedido": order.get("display_id") or order.get("number") or order.get("id"),
+            "status": payload.get("event") or order.get("status") or "DESPACHADO",
+            "valor_taxa": order.get("delivery_fee") or 0,
+            "motoboy_nome": motoboy_obj.get("name") if isinstance(motoboy_obj, dict) else str(motoboy_obj or ""),
+            "bairro": (order.get("delivery_address") or {}).get("neighborhood", ""),
+            "pagamento_dinheiro": eh_dinheiro,
+            "valor_dinheiro": order.get("total_amount") or order.get("total") or 0
+        }
+
+    def adaptar_payload_menuintegrado(self, payload: dict) -> dict:
+        pedido = payload.get("pedido") if isinstance(payload.get("pedido"), dict) else payload
+        entregador = pedido.get("entregador") or {}
+        forma_pg = str(pedido.get("forma_pagamento") or "").upper()
+        eh_dinheiro = "DINHEIRO" in forma_pg
+        return {
+            "pedido_externo_id": pedido.get("id") or pedido.get("codigo"),
+            "numero_pedido": pedido.get("numero") or pedido.get("codigo") or pedido.get("id"),
+            "status": payload.get("evento") or pedido.get("status") or "DESPACHADO",
+            "valor_taxa": pedido.get("valor_entrega") or pedido.get("taxa_entrega") or 0,
+            "motoboy_nome": entregador.get("nome") if isinstance(entregador, dict) else str(entregador or ""),
+            "bairro": (pedido.get("endereco") or {}).get("bairro", ""),
+            "pagamento_dinheiro": eh_dinheiro,
+            "valor_dinheiro": pedido.get("valor_total") or 0
+        }
+
+    def adaptar_payload_generico(self, payload: dict) -> dict:
+        return {
+            "pedido_externo_id": payload.get("pedido_externo_id") or payload.get("pedido_id") or payload.get("id"),
+            "numero_pedido": payload.get("numero_pedido") or payload.get("pedido_id") or payload.get("id"),
+            "status": payload.get("status") or "DESPACHADO",
+            "valor_taxa": payload.get("valor_taxa") or payload.get("taxa") or 0,
+            "motoboy_nome": payload.get("motoboy_nome") or payload.get("motoboy") or "",
+            "bairro": payload.get("bairro") or "",
+            "pagamento_dinheiro": bool(payload.get("pagamento_dinheiro", False)),
+            "valor_dinheiro": payload.get("valor_dinheiro") or 0
+        }
+

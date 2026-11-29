@@ -1,14 +1,23 @@
 import os
-from flask import Flask, flash, redirect, render_template, request, session, Response
+from flask import Flask, flash, redirect, render_template, request, session, Response, jsonify
+from sqlalchemy import text, inspect
 from models import db, Usuario, Loja
 from helpers import login_required, loja_required
-from services import AuthService, FechamentoService, MotoboyService, ConfiguracaoService, HistoricoService
+from services import (
+    AuthService,
+    FechamentoService,
+    MotoboyService,
+    ConfiguracaoService,
+    HistoricoService,
+    WebhookService
+)
 
 auth_service = AuthService()
 fechamento_service = FechamentoService()
 motoboy_service = MotoboyService()
 config_service = ConfiguracaoService()
 historico_service = HistoricoService()
+webhook_service = WebhookService()
 
 app = Flask(__name__)
 app.secret_key = os.getenv("SECRET_KEY", "chave-secreta-dev-pagmoto")
@@ -30,8 +39,45 @@ if database_url.startswith("postgresql://"):
 
 db.init_app(app)
 
+
+def executar_migracoes_automaticas():
+    inspector = inspect(db.engine)
+    tabelas = inspector.get_table_names()
+
+    with db.engine.begin() as conn:
+        if "usuarios" in tabelas:
+            colunas_usuarios = [c["name"] for c in inspector.get_columns("usuarios")]
+            if "loja_vinculada_id" not in colunas_usuarios:
+                conn.execute(text("ALTER TABLE usuarios ADD COLUMN loja_vinculada_id INTEGER"))
+            if "cargo" not in colunas_usuarios:
+                conn.execute(text("ALTER TABLE usuarios ADD COLUMN cargo VARCHAR(20) NOT NULL DEFAULT 'ADMIN'"))
+            if "ativo" not in colunas_usuarios:
+                conn.execute(text("ALTER TABLE usuarios ADD COLUMN ativo BOOLEAN NOT NULL DEFAULT 1"))
+
+        if "lojas" in tabelas:
+            colunas_lojas = [c["name"] for c in inspector.get_columns("lojas")]
+            if "reter_dinheiro_automatico" not in colunas_lojas:
+                conn.execute(text("ALTER TABLE lojas ADD COLUMN reter_dinheiro_automatico BOOLEAN NOT NULL DEFAULT 0"))
+
+        if "acertos_motoboys" in tabelas:
+            colunas_acertos = [c["name"] for c in inspector.get_columns("acertos_motoboys")]
+            if "motoboy_reteve" not in colunas_acertos:
+                conn.execute(text("ALTER TABLE acertos_motoboys ADD COLUMN motoboy_reteve NUMERIC(10, 2) DEFAULT 0.00"))
+
+        if "recebimentos_dinheiro" in tabelas:
+            colunas_rec = [c["name"] for c in inspector.get_columns("recebimentos_dinheiro")]
+            if "retido_motoboy" not in colunas_rec:
+                conn.execute(text("ALTER TABLE recebimentos_dinheiro ADD COLUMN retido_motoboy BOOLEAN NOT NULL DEFAULT 0"))
+
+        if "rascunhos_recebimentos_dinheiro" in tabelas:
+            colunas_rasc = [c["name"] for c in inspector.get_columns("rascunhos_recebimentos_dinheiro")]
+            if "retido_motoboy" not in colunas_rasc:
+                conn.execute(text("ALTER TABLE rascunhos_recebimentos_dinheiro ADD COLUMN retido_motoboy BOOLEAN NOT NULL DEFAULT 0"))
+
+
 with app.app_context():
     db.create_all()
+    executar_migracoes_automaticas()
 
 
 @app.after_request
@@ -45,7 +91,7 @@ def after_request(response):
 
 @app.context_processor
 def inject_app_version():
-    return {"app_version": "v1.1"}
+    return {"app_version": "v2.1"}
 
 
 @app.context_processor
@@ -57,7 +103,10 @@ def inject_global_data():
     if 'user_id' in session:
         usuario = Usuario.query.get(session['user_id'])
         if usuario:
-            minhas_lojas = [loja for loja in usuario.lojas if loja.ativo]
+            if getattr(usuario, "loja_vinculada_id", None) and usuario.loja_operacao:
+                minhas_lojas = [usuario.loja_operacao] if usuario.loja_operacao.ativo else []
+            else:
+                minhas_lojas = [loja for loja in usuario.lojas if loja.ativo]
 
     if 'loja_id' in session:
         loja_atual = Loja.query.get(session['loja_id'])
@@ -69,6 +118,10 @@ def inject_global_data():
     )
 
 
+# ==============================================================================
+# PLANILHA PRINCIPAL (TURNOS, FAIXAS, TELE A TELE E FECHAMENTO)
+# ==============================================================================
+
 @app.route("/", methods=["GET", "POST"])
 @loja_required
 def index():
@@ -77,12 +130,98 @@ def index():
     if request.method == "POST":
         result = fechamento_service.salvar_fechamento(loja_id, request.form)
         flash("Fechamento salvo com sucesso!", "success")
-        return redirect(f"/?data={result['data']}")
+        turno = result.get("turno", "UNICO")
+        return redirect(f"/?data={result['data']}&turno={turno}")
 
     data_query = request.args.get("data")
-    dados = fechamento_service.montar_planilha_dia(loja_id, data_query)
+    turno_query = request.args.get("turno")
+    dados = fechamento_service.montar_planilha_dia(loja_id, data_query, turno_query)
     return render_template("index.html", **dados)
 
+
+@app.route("/api/rascunho-planilha", methods=["POST"])
+@loja_required
+def salvar_rascunho_planilha():
+    dados = request.get_json(silent=True) or {}
+    res = fechamento_service.sincronizar_rascunho_completo(
+        loja_id=session["loja_id"],
+        data_str=dados.get("data"),
+        turno_str=dados.get("turno"),
+        payload_planilha=dados.get("planilha", {}),
+        itens_dinheiro=dados.get("dinheiro", [])
+    )
+    return jsonify(res)
+
+
+@app.route("/api/rascunho-dinheiro", methods=["POST"])
+@loja_required
+def salvar_rascunho_dinheiro():
+    dados = request.get_json(silent=True) or {}
+    fechamento_service.sincronizar_rascunho_dinheiro(
+        loja_id=session["loja_id"],
+        data_str=dados.get("data"),
+        turno_str=dados.get("turno"),
+        itens=dados.get("itens", [])
+    )
+    return jsonify({"ok": True})
+
+
+@app.route("/api/entregas", methods=["POST"])
+@loja_required
+def adicionar_entrega_tele():
+    dados = request.get_json(silent=True) or request.form
+    res = fechamento_service.adicionar_entrega_manual(
+        loja_id=session["loja_id"],
+        data_str=dados.get("data"),
+        turno_str=dados.get("turno"),
+        motoboy_id=dados.get("motoboy_id"),
+        valor_str=dados.get("valor_taxa"),
+        numero_pedido=dados.get("numero_pedido", ""),
+        bairro=dados.get("bairro", "")
+    )
+    status_code = 200 if res.get("success") else 400
+    return jsonify(res), status_code
+
+
+@app.route("/api/entregas/<int:entrega_id>/remover", methods=["POST"])
+@loja_required
+def remover_entrega_tele(entrega_id):
+    res = fechamento_service.remover_entrega_manual(session["loja_id"], entrega_id)
+    status_code = 200 if res.get("success") else 400
+    return jsonify(res), status_code
+
+
+@app.route("/api/pdv/sincronizar-motoboy", methods=["POST"])
+@loja_required
+def sincronizar_pdv_motoboy():
+    dados = request.get_json(silent=True) or {}
+    res = fechamento_service.sincronizar_pdv_motoboy(
+        loja_id=session["loja_id"],
+        data_str=dados.get("data"),
+        turno_str=dados.get("turno"),
+        motoboy_id=dados.get("motoboy_id")
+    )
+    return jsonify(res)
+
+
+@app.route("/fechamento/pdf", methods=["GET"])
+@loja_required
+def baixar_pdf_fechamento():
+    data_query = request.args.get("data")
+    turno_query = request.args.get("turno")
+    pdf_bytes = fechamento_service.gerar_pdf_fechamento(session["loja_id"], data_query, turno_query)
+    sufixo_turno = f"_{turno_query.lower()}" if turno_query else ""
+    nome_arquivo = f"fechamento_{data_query or 'hoje'}{sufixo_turno}.pdf"
+    return Response(
+        pdf_bytes,
+        mimetype="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename={nome_arquivo}"}
+    )
+
+
+# ==============================================================================
+# AUTENTICAÇÃO, MÚLTIPLAS LOJAS, MINHA CONTA E RECUPERAÇÃO DE SENHA
+# ==============================================================================
 
 @app.route("/register", methods=["GET", "POST"])
 def register():
@@ -95,7 +234,8 @@ def register():
             confirmation=request.form.get("confirmation")
         )
         if not result["success"]:
-            return result["message"], result["status"]
+            flash(result["message"], "danger")
+            return render_template("auth/register.html"), result["status"]
 
         session["user_id"] = result["user_id"]
         session["loja_id"] = result["loja_id"]
@@ -114,16 +254,15 @@ def login():
             password=request.form.get("password")
         )
         if not result["success"]:
-            return result["message"], result["status"]
+            flash(result["message"], "danger")
+            return render_template("auth/login.html"), result["status"]
 
         session["user_id"] = result["user_id"]
-        
-        # Se o usuário já tiver uma loja vinculada, já define na sessão para abrir direto
+
         if result.get("loja_id"):
             session["loja_id"] = result["loja_id"]
             return redirect("/")
 
-        # Caso tenha mais de uma loja (ou nenhuma), manda para a seleção de lojas
         return redirect("/selecionar-loja")
 
     return render_template("auth/login.html")
@@ -135,17 +274,130 @@ def logout():
     session.clear()
     return redirect("/login")
 
-@app.route("/api/rascunho-dinheiro", methods=["POST"])
-@loja_required
-def salvar_rascunho_dinheiro():
-    dados = request.get_json(silent=True) or {}
-    fechamento_service.sincronizar_rascunho_dinheiro(
-        session["loja_id"],
-        dados.get("data"),
-        dados.get("itens", [])
-    )
-    return {"ok": True}
 
+@app.route("/selecionar-loja", methods=["GET", "POST"])
+@login_required
+def selecionar_loja():
+    usuario = Usuario.query.get(session["user_id"])
+    if getattr(usuario, "loja_vinculada_id", None) and usuario.loja_operacao:
+        lojas = [usuario.loja_operacao] if usuario.loja_operacao.ativo else []
+    else:
+        lojas = [l for l in usuario.lojas if l.ativo]
+
+    if request.method == "POST":
+        loja_id = int(request.form.get("loja_id") or 0)
+        if any(l.id == loja_id for l in lojas):
+            session["loja_id"] = loja_id
+            return redirect("/")
+        flash("Loja inválida.", "danger")
+
+    return render_template("selecionar_loja.html", lojas=lojas)
+
+
+@app.route("/nova-loja", methods=["POST"])
+@login_required
+def criar_nova_loja():
+    res = auth_service.criar_nova_loja_usuario(
+        user_id=session["user_id"],
+        nome_loja=request.form.get("nome_loja")
+    )
+    if res["success"]:
+        session["loja_id"] = res["loja_id"]
+        flash("Nova loja criada com sucesso!", "success")
+        return redirect("/")
+    flash(res["message"], "danger")
+    return redirect("/selecionar-loja")
+
+
+@app.route("/esqueci-senha", methods=["GET", "POST"])
+def esqueci_senha():
+    link_gerado = None
+    if request.method == "POST":
+        res = auth_service.solicitar_recuperacao_senha(
+            email=request.form.get("email"),
+            base_url=request.host_url.rstrip("/")
+        )
+        flash(res["message"], "info" if res["success"] else "danger")
+        link_gerado = res.get("link_debug")
+
+    return render_template("auth/esqueci_senha.html", link_gerado=link_gerado)
+
+
+@app.route("/redefinir-senha/<string:token>", methods=["GET", "POST"])
+def redefinir_senha(token):
+    if request.method == "POST":
+        res = auth_service.redefinir_senha(
+            token=token,
+            nova_senha=request.form.get("password"),
+            confirmacao=request.form.get("confirmation")
+        )
+        flash(res["message"], "success" if res["success"] else "danger")
+        if res["success"]:
+            return redirect("/login")
+
+    return render_template("auth/redefinir_senha.html", token=token)
+
+
+@app.route("/minha-conta", methods=["GET", "POST"])
+@login_required
+def minha_conta():
+    usuario = Usuario.query.get(session["user_id"])
+    loja_id = session.get("loja_id")
+
+    if request.method == "POST":
+        acao = request.form.get("acao")
+        if acao == "perfil":
+            res = auth_service.atualizar_perfil(
+                user_id=usuario.id,
+                nome=request.form.get("nome"),
+                email=request.form.get("email")
+            )
+            flash(res["message"], "success" if res["success"] else "danger")
+        elif acao == "senha":
+            res = auth_service.alterar_senha_logado(
+                user_id=usuario.id,
+                senha_atual=request.form.get("senha_atual"),
+                nova_senha=request.form.get("nova_senha"),
+                confirmacao=request.form.get("confirmacao")
+            )
+            flash(res["message"], "success" if res["success"] else "danger")
+        elif acao == "novo_operador" and loja_id:
+            res = auth_service.cadastrar_operador_loja(
+                admin_user_id=usuario.id,
+                loja_id=loja_id,
+                nome=request.form.get("op_nome"),
+                email=request.form.get("op_email"),
+                senha=request.form.get("op_senha")
+            )
+            flash(res["message"], "success" if res["success"] else "danger")
+        elif acao == "toggle_operador" and loja_id:
+            res = auth_service.alternar_status_operador(
+                admin_user_id=usuario.id,
+                loja_id=loja_id,
+                operador_id=int(request.form.get("operador_id") or 0)
+            )
+            flash(res["message"], "success" if res["success"] else "danger")
+        return redirect("/minha-conta")
+
+    operadores = auth_service.listar_operadores_loja(loja_id) if loja_id else []
+    return render_template("minha_conta.html", usuario=usuario, operadores=operadores)
+
+
+@app.route("/assinatura")
+@loja_required
+def assinatura():
+    loja = Loja.query.get(session["loja_id"])
+    return render_template("assinatura.html", loja=loja)
+
+
+@app.route("/bloqueado")
+def bloqueado():
+    return render_template("bloqueado.html")
+
+
+# ==============================================================================
+# MOTOBOYS E PORTAL PÚBLICO DO ENTREGADOR
+# ==============================================================================
 
 @app.route("/motoboys", methods=["GET", "POST"])
 @loja_required
@@ -157,7 +409,8 @@ def motoboys():
             loja_id=loja_id,
             nome=request.form.get("nome"),
             telefone=request.form.get("telefone"),
-            chave_pix=request.form.get("chave_pix")
+            chave_pix=request.form.get("chave_pix"),
+            codigo_externo_pdv=request.form.get("codigo_externo_pdv")
         )
         flash(res["message"], "success" if res["success"] else "danger")
         return redirect("/motoboys")
@@ -174,7 +427,8 @@ def editar_motoboy(motoboy_id):
         motoboy_id=motoboy_id,
         nome=request.form.get("nome"),
         telefone=request.form.get("telefone"),
-        chave_pix=request.form.get("chave_pix")
+        chave_pix=request.form.get("chave_pix"),
+        codigo_externo_pdv=request.form.get("codigo_externo_pdv")
     )
     flash(res["message"], "success" if res["success"] else "danger")
     return redirect("/motoboys")
@@ -188,7 +442,7 @@ def toggle_motoboy(motoboy_id):
     return redirect("/motoboys")
 
 
-@app.route("/motoboys/<int:motoboy_id>/novo-link", methods=["post"])
+@app.route("/motoboys/<int:motoboy_id>/novo-link", methods=["POST"])
 @loja_required
 def novo_link_motoboy(motoboy_id):
     res = motoboy_service.renovar_link_acesso(session["loja_id"], motoboy_id)
@@ -196,7 +450,7 @@ def novo_link_motoboy(motoboy_id):
     return redirect("/motoboys")
 
 
-@app.route("/extrato/<string:token>", methods=["get"])
+@app.route("/extrato/<string:token>", methods=["GET"])
 def app_motoboy(token):
     dados = historico_service.obter_extrato_publico_motoboy(token)
     if not dados:
@@ -204,11 +458,9 @@ def app_motoboy(token):
     return render_template("app_motoboy.html", **dados)
 
 
-
-@app.route("/bloqueado")
-def bloqueado():
-    return render_template("bloqueado.html")
-
+# ==============================================================================
+# CONFIGURAÇÕES DA LOJA, FAIXAS DE KM E INTEGRAÇÕES PDV
+# ==============================================================================
 
 @app.route("/configuracoes", methods=["GET"])
 @loja_required
@@ -220,13 +472,50 @@ def configuracoes():
 @app.route("/configuracoes/loja", methods=["POST"])
 @loja_required
 def atualizar_loja():
+    trabalha_turnos = request.form.get("trabalha_turnos") == "on"
+    reter_dinheiro_automatico = request.form.get("reter_dinheiro_automatico") == "on"
     res = config_service.salvar_dados_loja(
         loja_id=session["loja_id"],
         nome=request.form.get("nome"),
-        encostada_str=request.form.get("valor_encostada_padrao")
+        cnpj=request.form.get("cnpj"),
+        encostada_str=request.form.get("valor_encostada_padrao"),
+        modo_calculo=request.form.get("modo_calculo", "FAIXAS"),
+        trabalha_turnos=trabalha_turnos,
+        reter_dinheiro_automatico=reter_dinheiro_automatico
     )
     flash(res["message"], "success" if res["success"] else "danger")
     return redirect("/configuracoes")
+
+
+@app.route("/configuracoes/integracao", methods=["POST"])
+@loja_required
+def atualizar_integracao_loja():
+    res = config_service.salvar_integracao_pdv(
+        loja_id=session["loja_id"],
+        pdv_tipo=request.form.get("pdv_tipo", "MANUAL"),
+        pdv_id_loja=request.form.get("pdv_id_loja"),
+        pdv_token_api=request.form.get("pdv_token_api")
+    )
+    flash(res["message"], "success" if res["success"] else "danger")
+    return redirect("/integracoes")
+
+
+@app.route("/configuracoes/integracao/novo-token", methods=["POST"])
+@loja_required
+def gerar_novo_token_webhook():
+    res = config_service.regenerar_token_webhook(session["loja_id"])
+    flash(res["message"], "success" if res["success"] else "danger")
+    return redirect("/integracoes")
+
+
+@app.route("/integracoes", methods=["GET"])
+@loja_required
+def integracoes():
+    dados = config_service.carregar_dados_integracao(
+        loja_id=session["loja_id"],
+        base_url=request.host_url.rstrip("/")
+    )
+    return render_template("integracoes.html", **dados)
 
 
 @app.route("/configuracoes/faixas", methods=["POST"])
@@ -264,6 +553,10 @@ def toggle_faixa(faixa_id):
     return redirect("/configuracoes")
 
 
+# ==============================================================================
+# HISTÓRICO E RELATÓRIOS
+# ==============================================================================
+
 @app.route("/historico", methods=["GET"])
 @loja_required
 def historico():
@@ -276,17 +569,43 @@ def historico():
     return render_template("historico.html", **dados)
 
 
-@app.route("/fechamento/pdf", methods=["get"])
-@loja_required
-def baixar_pdf_fechamento():
-    data_query = request.args.get("data")
-    pdf_bytes = fechamento_service.gerar_pdf_fechamento(session["loja_id"], data_query)
-    nome_arquivo = f"fechamento_{data_query or 'hoje'}.pdf"
-    return Response(
-        pdf_bytes,
-        mimetype="application/pdf",
-        headers={"Content-Disposition": f"attachment; filename={nome_arquivo}"}
-    )
+# ==============================================================================
+# WEBHOOKS DOS PDVs (SAIPOS, ANOTA AI, CARDÁPIO WEB, MENU INTEGRADO, GENÉRICO)
+# ==============================================================================
+
+@app.route("/api/webhook/saipos/<string:token>", methods=["POST"])
+def webhook_saipos(token):
+    payload = request.get_json(silent=True) or {}
+    res, status_code = webhook_service.receber_webhook("SAIPOS", token, payload)
+    return jsonify(res), status_code
+
+
+@app.route("/api/webhook/anotaai/<string:token>", methods=["POST"])
+def webhook_anotaai(token):
+    payload = request.get_json(silent=True) or {}
+    res, status_code = webhook_service.receber_webhook("ANOTAAI", token, payload)
+    return jsonify(res), status_code
+
+
+@app.route("/api/webhook/cardapioweb/<string:token>", methods=["POST"])
+def webhook_cardapioweb(token):
+    payload = request.get_json(silent=True) or {}
+    res, status_code = webhook_service.receber_webhook("CARDAPIOWEB", token, payload)
+    return jsonify(res), status_code
+
+
+@app.route("/api/webhook/menuintegrado/<string:token>", methods=["POST"])
+def webhook_menuintegrado(token):
+    payload = request.get_json(silent=True) or {}
+    res, status_code = webhook_service.receber_webhook("MENUINTEGRADO", token, payload)
+    return jsonify(res), status_code
+
+
+@app.route("/api/webhook/entregas/<string:token>", methods=["POST"])
+def webhook_generico(token):
+    payload = request.get_json(silent=True) or {}
+    res, status_code = webhook_service.receber_webhook("GENERICO", token, payload)
+    return jsonify(res), status_code
 
 
 if __name__ == "__main__":
