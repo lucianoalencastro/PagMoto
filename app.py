@@ -52,12 +52,16 @@ def executar_migracoes_automaticas():
             if "cargo" not in colunas_usuarios:
                 conn.execute(text("ALTER TABLE usuarios ADD COLUMN cargo VARCHAR(20) NOT NULL DEFAULT 'ADMIN'"))
             if "ativo" not in colunas_usuarios:
-                conn.execute(text("ALTER TABLE usuarios ADD COLUMN ativo BOOLEAN NOT NULL DEFAULT 1"))
+                conn.execute(text("ALTER TABLE usuarios ADD COLUMN ativo BOOLEAN NOT NULL DEFAULT TRUE"))
+            if "reset_token" not in colunas_usuarios:
+                conn.execute(text("ALTER TABLE usuarios ADD COLUMN reset_token VARCHAR(120)"))
+            if "reset_token_expira_em" not in colunas_usuarios:
+                conn.execute(text("ALTER TABLE usuarios ADD COLUMN reset_token_expira_em TIMESTAMP"))
 
         if "lojas" in tabelas:
             colunas_lojas = [c["name"] for c in inspector.get_columns("lojas")]
             if "reter_dinheiro_automatico" not in colunas_lojas:
-                conn.execute(text("ALTER TABLE lojas ADD COLUMN reter_dinheiro_automatico BOOLEAN NOT NULL DEFAULT 0"))
+                conn.execute(text("ALTER TABLE lojas ADD COLUMN reter_dinheiro_automatico BOOLEAN NOT NULL DEFAULT FALSE"))
 
         if "acertos_motoboys" in tabelas:
             colunas_acertos = [c["name"] for c in inspector.get_columns("acertos_motoboys")]
@@ -67,12 +71,12 @@ def executar_migracoes_automaticas():
         if "recebimentos_dinheiro" in tabelas:
             colunas_rec = [c["name"] for c in inspector.get_columns("recebimentos_dinheiro")]
             if "retido_motoboy" not in colunas_rec:
-                conn.execute(text("ALTER TABLE recebimentos_dinheiro ADD COLUMN retido_motoboy BOOLEAN NOT NULL DEFAULT 0"))
+                conn.execute(text("ALTER TABLE recebimentos_dinheiro ADD COLUMN retido_motoboy BOOLEAN NOT NULL DEFAULT FALSE"))
 
         if "rascunhos_recebimentos_dinheiro" in tabelas:
             colunas_rasc = [c["name"] for c in inspector.get_columns("rascunhos_recebimentos_dinheiro")]
             if "retido_motoboy" not in colunas_rasc:
-                conn.execute(text("ALTER TABLE rascunhos_recebimentos_dinheiro ADD COLUMN retido_motoboy BOOLEAN NOT NULL DEFAULT 0"))
+                conn.execute(text("ALTER TABLE rascunhos_recebimentos_dinheiro ADD COLUMN retido_motoboy BOOLEAN NOT NULL DEFAULT FALSE"))
 
 
 with app.app_context():
