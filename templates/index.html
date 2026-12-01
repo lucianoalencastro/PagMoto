@@ -706,6 +706,16 @@
             e.target.blur(); // Tira o foco da célula (estilo Excel)
         }
     });
-    
+
+    document.addEventListener('focusout', function (e) {
+        if (e.target.matches('.campo-consumo, .campo-pago-1, .campo-pago-2, .campo-extra, .campo-valor-tele, .rec-valor')) {
+            const raw = String(e.target.value || '').trim();
+            if (raw !== '') {
+                const num = parseNum(raw);
+                e.target.value = num > 0 ? num.toFixed(2) : '';
+            }
+        }
+    });
+
 </script>
 {% endblock %}
