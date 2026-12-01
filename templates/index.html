@@ -29,14 +29,19 @@
         <div class="d-flex flex-wrap align-items-center gap-2 no-print">
             <form method="GET" action="/" class="d-flex align-items-center gap-2">
                 <input type="date" name="data" value="{{ data_ref }}" class="form-control form-control-sm" onchange="this.form.submit()">
+                <input type="hidden" name="turno" value="{{ turno_atual }}">
 
                 {% if loja_atual.trabalha_turnos %}
-                <select name="turno" class="form-select form-select-sm" onchange="this.form.submit()">
-                    <option value="DIA" {% if turno_atual == 'DIA' %}selected{% endif %}>Turno Dia</option>
-                    <option value="NOITE" {% if turno_atual == 'NOITE' %}selected{% endif %}>Turno Noite</option>
-                </select>
-                {% else %}
-                <input type="hidden" name="turno" value="{{ turno_atual or 'UNICO' }}">
+                    <div class="btn-group btn-group-sm" role="group">
+                        <a href="/?data={{ data_ref }}&turno=DIA"
+                        class="btn {% if turno_atual == 'DIA' or not turno_atual %}btn-primary{% else %}btn-outline-secondary{% endif %}">
+                            <i class="bi bi-sun"></i> Turno Dia
+                        </a>
+                        <a href="/?data={{ data_ref }}&turno=NOITE"
+                        class="btn {% if turno_atual == 'NOITE' %}btn-primary{% else %}btn-outline-secondary{% endif %}">
+                            <i class="bi bi-moon-stars"></i> Turno Noite
+                        </a>
+                    </div>
                 {% endif %}
             </form>
 
@@ -576,42 +581,62 @@
     }
 
     async function enviarRascunhoServidor() {
-        const planilha = {};
-        document.querySelectorAll('#form-fechamento input, #form-fechamento select, #form-fechamento textarea').forEach(el => {
-            if (el.name && !el.name.endsWith('[]')) {
-                planilha[el.name] = el.value;
-            }
-        });
-
-        const dinheiro = [];
-        document.querySelectorAll('#tbody-dinheiro .linha-dinheiro').forEach(tr => {
-            dinheiro.push({
-                motoboy_id: tr.querySelector('.rec-motoboy').value,
-                numero_pedido: tr.querySelector('.rec-pedido').value,
-                valor: tr.querySelector('.rec-valor').value,
-                status: tr.querySelector('.rec-status').value
-            });
-        });
-
-        try {
-            const resp = await fetch('/api/rascunho-planilha', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    data: DATA_REF,
-                    turno: TURNO_ATUAL,
-                    planilha: planilha,
-                    dinheiro: dinheiro
-                })
-            });
-            const badge = document.getElementById('status-rascunho');
-            if (resp.ok && badge) {
-                badge.innerHTML = '<i class="bi bi-cloud-check-fill text-success"></i> Rascunho salvo';
-            }
-        } catch (e) {
-            console.error('Erro ao salvar rascunho:', e);
-        }
+    const badge = document.getElementById('status-rascunho');
+    if (badge) {
+        badge.innerHTML = '<i class="bi bi-cloud-arrow-up text-warning"></i> Salvando rascunho...';
     }
+
+    const linhasObj = {};
+    let obsTexto = '';
+
+    document.querySelectorAll('#form-fechamento input, #form-fechamento select, #form-fechamento textarea').forEach(el => {
+        if (!el.name || el.name.endsWith('[]')) return;
+        if (el.name === 'observacoes') {
+            obsTexto = el.value;
+        } else {
+            linhasObj[el.name] = el.value;
+        }
+    });
+
+    const dinheiro = [];
+    document.querySelectorAll('#tbody-dinheiro .linha-dinheiro').forEach(tr => {
+        const mbVal = tr.querySelector('.rec-motoboy')?.value || '';
+        const pedVal = tr.querySelector('.rec-pedido')?.value || '';
+        const valNum = tr.querySelector('.rec-valor')?.value || '';
+        const stVal = tr.querySelector('.rec-status')?.value || 'PENDENTE';
+
+        if (mbVal || pedVal || parseNum(valNum) > 0) {
+            dinheiro.push({
+                motoboy_id: mbVal,
+                numero_pedido: pedVal,
+                valor: valNum,
+                status: stVal,
+                retido_motoboy: stVal === 'RETIDO'
+            });
+        }
+    });
+
+    try {
+        const resp = await fetch('/api/rascunho-planilha', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                data: DATA_REF,
+                turno: TURNO_ATUAL,
+                planilha: {
+                    linhas: linhasObj,
+                    observacoes: obsTexto
+                },
+                dinheiro: dinheiro
+            })
+        });
+        if (resp.ok && badge) {
+            badge.innerHTML = '<i class="bi bi-cloud-check-fill text-success"></i> Rascunho salvo';
+        }
+    } catch (e) {
+        console.error('Erro ao salvar rascunho:', e);
+    }
+}
 
     // 5. SINCRONIZAR MOTOBOY INDIVIDUAL COM PDV
     async function sincronizarMotoboyPDV(motoboyId, btn) {
