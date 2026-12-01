@@ -29,19 +29,14 @@
         <div class="d-flex flex-wrap align-items-center gap-2 no-print">
             <form method="GET" action="/" class="d-flex align-items-center gap-2">
                 <input type="date" name="data" value="{{ data_ref }}" class="form-control form-control-sm" onchange="this.form.submit()">
-                <input type="hidden" name="turno" value="{{ turno_ref or 'UNICO' }}">
 
                 {% if loja_atual.trabalha_turnos %}
-                    <div class="btn-group btn-group-sm" role="group">
-                        <a href="/?data={{ data_ref }}&turno=DIA"
-                        class="btn {% if turno_ref == 'DIA' or not turno_ref %}btn-primary{% else %}btn-outline-secondary{% endif %}">
-                            <i class="bi bi-sun"></i> Turno Dia
-                        </a>
-                        <a href="/?data={{ data_ref }}&turno=NOITE"
-                        class="btn {% if turno_ref == 'NOITE' %}btn-primary{% else %}btn-outline-secondary{% endif %}">
-                            <i class="bi bi-moon-stars"></i> Turno Noite
-                        </a>
-                    </div>
+                    <select name="turno" class="form-select form-select-sm" style="width: auto;" onchange="this.form.submit()">
+                        <option value="DIA" {% if turno_ref == 'DIA' or not turno_ref %}selected{% endif %}>☀️ Turno Dia</option>
+                        <option value="NOITE" {% if turno_ref == 'NOITE' %}selected{% endif %}>🌙 Turno Noite</option>
+                    </select>
+                {% else %}
+                    <input type="hidden" name="turno" value="{{ turno_ref or 'UNICO' }}">
                 {% endif %}
             </form>
 
@@ -151,7 +146,7 @@
                             <!-- ENCOSTADA / EXTRA -->
                             <td class="dado-sensivel">
                                 <div class="d-flex align-items-center justify-content-center gap-1">
-                                    <select name="encostada_{{ mb.id }}" class="form-select form-select-sm campo-calculo campo-encostada" style="width: 118px;">
+                                    <select name="encostada_{{ mb.id }}" class="form-select form-select-sm campo-calculo campo-encostada" style="width: 125px;">
                                         <option value="{{ valor_encostada_padrao }}" {% if item.encostada and item.encostada > 0 %}selected{% endif %}>
                                             Sim (R$ {{ "%.2f"|format(valor_encostada_padrao)|replace('.', ',') }})
                                         </option>
@@ -333,10 +328,11 @@
                                                value="{{ '%.2f'|format(rec.valor) if rec.valor and rec.valor > 0 else '' }}" placeholder="0.00">
                                     </td>
                                     <td>
+                                        {% set st_rec = rec.status if rec.status else ('RETIDO' if rec.retido_motoboy else 'PENDENTE') %}
                                         <select name="rec_status[]" class="form-select form-select-sm rec-status campo-dinheiro">
-                                            <option value="PENDENTE" {% if not rec.recebido and not rec.retido_motoboy %}selected{% endif %}>⏳ Pendente</option>
-                                            <option value="RECEBIDO" {% if rec.recebido and not rec.retido_motoboy %}selected{% endif %}>✅ Recebido</option>
-                                            <option value="RETIDO" {% if rec.retido_motoboy %}selected{% endif %}>🏍️ Retido (Abate)</option>
+                                            <option value="PENDENTE" {% if st_rec == 'PENDENTE' and not rec.retido_motoboy %}selected{% endif %}>⏳ Pendente</option>
+                                            <option value="RECEBIDO" {% if st_rec in ['RECEBIDO', 'CONFERIDO'] and not rec.retido_motoboy %}selected{% endif %}>✅ Recebido</option>
+                                            <option value="RETIDO" {% if st_rec == 'RETIDO' or rec.retido_motoboy %}selected{% endif %}>🏍️ Retido (Abate)</option>
                                         </select>
                                     </td>
                                     <td class="text-center no-print">
@@ -592,9 +588,9 @@
         const qtds = {};
 
         tr.querySelectorAll('.campo-faixa').forEach(inp => {
-            const fId = inp.dataset.faixaId;
+            const fId = inp.dataset.faixaId || inp.dataset.faixa || (inp.name ? inp.name.split('_').pop() : null);
             if (fId) {
-                qtds[fId] = parseInt(inp.value) || 0;
+                qtds[String(fId)] = parseInt(inp.value) || 0;
             }
         });
 
@@ -622,7 +618,7 @@
         if (mbVal || pedVal || parseNum(valNum) > 0) {
             dinheiro.push({
                 motoboy_id: mbVal,
-                numero_pedido: pedVal,
+                pedido: pedVal,
                 valor: valNum,
                 status: stVal,
                 retido_motoboy: stVal === 'RETIDO'
@@ -699,5 +695,17 @@
     document.addEventListener('DOMContentLoaded', () => {
         recalcularTudo();
     });
+
+    // Impede que apertar ENTER em qualquer input envie/feche a planilha; apenas salva o rascunho da célula
+    document.getElementById('form-fechamento')?.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA' && e.target.type !== 'submit') {
+            e.preventDefault();
+            recalcularTudo();
+            clearTimeout(timerRascunho);
+            enviarRascunhoServidor(); // Salva o rascunho imediatamente no servidor
+            e.target.blur(); // Tira o foco da célula (estilo Excel)
+        }
+    });
+    
 </script>
 {% endblock %}
