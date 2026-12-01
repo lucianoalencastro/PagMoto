@@ -20,7 +20,7 @@
             <small class="text-body-secondary">
                 Relatório de Fechamento de Entregadores • Data: <strong>{{ data_formatada }}</strong>
                 {% if loja_atual.trabalha_turnos %}
-                    • Turno: <strong>{{ 'Dia' if turno_atual == 'DIA' else 'Noite' }}</strong>
+                    • Turno: <strong>{{ 'Dia' if turno_ref == 'DIA' else 'Noite' }}</strong>
                 {% endif %}
             </small>
         </div>
@@ -29,16 +29,16 @@
         <div class="d-flex flex-wrap align-items-center gap-2 no-print">
             <form method="GET" action="/" class="d-flex align-items-center gap-2">
                 <input type="date" name="data" value="{{ data_ref }}" class="form-control form-control-sm" onchange="this.form.submit()">
-                <input type="hidden" name="turno" value="{{ turno_atual }}">
+                <input type="hidden" name="turno" value="{{ turno_ref or 'UNICO' }}">
 
                 {% if loja_atual.trabalha_turnos %}
                     <div class="btn-group btn-group-sm" role="group">
                         <a href="/?data={{ data_ref }}&turno=DIA"
-                        class="btn {% if turno_atual == 'DIA' or not turno_atual %}btn-primary{% else %}btn-outline-secondary{% endif %}">
+                        class="btn {% if turno_ref == 'DIA' or not turno_ref %}btn-primary{% else %}btn-outline-secondary{% endif %}">
                             <i class="bi bi-sun"></i> Turno Dia
                         </a>
                         <a href="/?data={{ data_ref }}&turno=NOITE"
-                        class="btn {% if turno_atual == 'NOITE' %}btn-primary{% else %}btn-outline-secondary{% endif %}">
+                        class="btn {% if turno_ref == 'NOITE' %}btn-primary{% else %}btn-outline-secondary{% endif %}">
                             <i class="bi bi-moon-stars"></i> Turno Noite
                         </a>
                     </div>
@@ -49,7 +49,7 @@
                 <i class="bi bi-eye-slash"></i> Modo Privacidade
             </button>
 
-            <a href="/fechamento/pdf?data={{ data_ref }}&turno={{ turno_atual or 'UNICO' }}" class="btn btn-danger btn-sm">
+            <a href="/fechamento/pdf?data={{ data_ref }}&turno={{ turno_ref or 'UNICO' }}" class="btn btn-danger btn-sm">
                 <i class="bi bi-file-earmark-pdf"></i> Baixar PDF
             </a>
         </div>
@@ -64,7 +64,7 @@
 
     <form id="form-fechamento" method="POST" action="/">
         <input type="hidden" name="data" id="input-data" value="{{ data_ref }}">
-        <input type="hidden" name="turno" id="input-turno" value="{{ turno_atual or 'UNICO' }}">
+        <input type="hidden" name="turno" id="input-turno" value="{{ turno_ref or 'UNICO' }}">
 
         <!-- CARD DA PLANILHA PRINCIPAL -->
         <div class="card shadow-sm mb-3">
@@ -421,7 +421,7 @@
 <script>
     const MODO_CALCULO = "{{ loja_atual.modo_calculo or 'FAIXAS' }}";
     const DATA_REF = "{{ data_ref }}";
-    const TURNO_ATUAL = "{{ turno_atual or 'UNICO' }}";
+    const TURNO_ATUAL = "{{ turno_ref or 'UNICO' }}";
 
     let privacidadeAtiva = false;
     let timerRascunho = null;
@@ -586,17 +586,31 @@
         badge.innerHTML = '<i class="bi bi-cloud-arrow-up text-warning"></i> Salvando rascunho...';
     }
 
-    const linhasObj = {};
-    let obsTexto = '';
+    const linhasPorMotoboy = {};
+    document.querySelectorAll('.linha-motoboy').forEach(tr => {
+        const mbId = String(tr.dataset.motoboyId);
+        const qtds = {};
 
-    document.querySelectorAll('#form-fechamento input, #form-fechamento select, #form-fechamento textarea').forEach(el => {
-        if (!el.name || el.name.endsWith('[]')) return;
-        if (el.name === 'observacoes') {
-            obsTexto = el.value;
-        } else {
-            linhasObj[el.name] = el.value;
-        }
+        tr.querySelectorAll('.campo-faixa').forEach(inp => {
+            const fId = inp.dataset.faixaId;
+            if (fId) {
+                qtds[fId] = parseInt(inp.value) || 0;
+            }
+        });
+
+        linhasPorMotoboy[mbId] = {
+            qtds: qtds,
+            encostada: parseNum(tr.querySelector('.campo-encostada')?.value),
+            extra: parseNum(tr.querySelector('.campo-extra')?.value),
+            consumo: parseNum(tr.querySelector('.campo-consumo')?.value),
+            valor_pago: parseNum(tr.querySelector('.campo-pago-1')?.value),
+            forma_pagamento: tr.querySelector(`select[name="forma_pagamento_${mbId}"]`)?.value || 'Pix',
+            valor_pago_2: parseNum(tr.querySelector('.campo-pago-2')?.value),
+            forma_pagamento_2: tr.querySelector(`select[name="forma_pagamento_2_${mbId}"]`)?.value || 'Dinheiro'
+        };
     });
+
+    const obsTexto = document.querySelector('textarea[name="observacoes"]')?.value || '';
 
     const dinheiro = [];
     document.querySelectorAll('#tbody-dinheiro .linha-dinheiro').forEach(tr => {
@@ -624,7 +638,7 @@
                 data: DATA_REF,
                 turno: TURNO_ATUAL,
                 planilha: {
-                    linhas: linhasObj,
+                    linhas: linhasPorMotoboy,
                     observacoes: obsTexto
                 },
                 dinheiro: dinheiro
