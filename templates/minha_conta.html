@@ -1,0 +1,215 @@
+{% extends "layout.html" %}
+
+{% block title %}{{ 'Minha Conta & Equipe' if usuario.cargo == 'ADMIN' else 'Minha Conta' }}{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+    <!-- Cabeçalho da Página -->
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
+        <div>
+            <h4 class="mb-0 fw-bold">
+                <i class="bi bi-person-badge text-primary me-2"></i>
+                {{ 'Minha Conta & Equipe' if usuario.cargo == 'ADMIN' else 'Minha Conta' }}
+            </h4>
+            <small class="text-body-secondary">
+                {% if usuario.cargo == 'ADMIN' %}
+                    Gerencie seus dados pessoais, senha de acesso e operadores vinculados à sua loja.
+                {% else %}
+                    Gerencie seus dados pessoais e sua senha de acesso.
+                {% endif %}
+            </small>
+        </div>
+        <div>
+            {% if usuario.cargo == 'ADMIN' %}
+                <span class="badge bg-primary-subtle text-primary-emphasis border border-primary-subtle px-3 py-2">
+                    <i class="bi bi-shield-check me-1"></i> Perfil Administrador
+                </span>
+            {% else %}
+                <span class="badge bg-secondary-subtle text-secondary-emphasis border px-3 py-2">
+                    <i class="bi bi-person-badge me-1"></i> Perfil Operador
+                </span>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="row g-4">
+        <!-- Coluna Esquerda: Meus Dados -->
+        <div class="col-lg-6">
+            <div class="card shadow-sm h-100">
+                <div class="card-header bg-transparent py-3">
+                    <h6 class="fw-bold mb-0">
+                        <i class="bi bi-person-vcard text-primary me-2"></i>Meus Dados Cadastrais
+                    </h6>
+                </div>
+                <div class="card-body">
+                    <form method="POST" action="{{ url_for('minha_conta') }}">
+                        <input type="hidden" name="acao" value="perfil">
+
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold">Nome Completo</label>
+                            <input type="text" name="nome" class="form-control" value="{{ usuario.nome }}" required>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold">E-mail de Acesso</label>
+                            <input type="email" name="email" class="form-control" value="{{ usuario.email }}" required>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold">Loja Ativa no Momento</label>
+                            <input type="text" class="form-control" value="{{ loja_atual.nome if loja_atual else 'Nenhuma loja selecionada' }}" readonly disabled>
+                        </div>
+
+                        <div class="d-flex justify-content-end mt-4">
+                            <button type="submit" class="btn btn-primary">
+                                <i class="bi bi-check2-circle me-1"></i> Salvar Alterações
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+
+        <!-- Coluna Direita: Alterar Senha -->
+        <div class="col-lg-6">
+            <div class="card shadow-sm h-100">
+                <div class="card-header bg-transparent py-3">
+                    <h6 class="fw-bold mb-0">
+                        <i class="bi bi-key text-warning me-2"></i>Segurança & Alteração de Senha
+                    </h6>
+                </div>
+                <div class="card-body">
+                    <form method="POST" action="{{ url_for('minha_conta') }}">
+                        <input type="hidden" name="acao" value="senha">
+
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold">Senha Atual</label>
+                            <input type="password" name="senha_atual" class="form-control" placeholder="Digite sua senha atual" required>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold">Nova Senha</label>
+                            <input type="password" name="nova_senha" class="form-control" placeholder="Mínimo 6 caracteres" minlength="6" required>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold">Confirmar Nova Senha</label>
+                            <input type="password" name="confirmacao" class="form-control" placeholder="Repita a nova senha" minlength="6" required>
+                        </div>
+
+                        <div class="d-flex justify-content-end mt-4">
+                            <button type="submit" class="btn btn-outline-warning">
+                                <i class="bi bi-shield-lock me-1"></i> Atualizar Senha
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+
+        <!-- Seção Inferior (Apenas ADMIN com Loja Ativa): Gestão de Operadores -->
+        {% if usuario.cargo == 'ADMIN' and loja_atual %}
+        <div class="col-12">
+            <div class="card shadow-sm">
+                <div class="card-header bg-transparent py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <div>
+                        <h6 class="fw-bold mb-0">
+                            <i class="bi bi-people-fill text-success me-2"></i>Equipe de Operadores — {{ loja_atual.nome }}
+                        </h6>
+                        <small class="text-body-secondary">
+                            Operadores podem lançar fechamentos, consultar histórico e gerenciar motoboys desta loja, sem alterar faixas ou assinatura.
+                        </small>
+                    </div>
+                    <button type="button" class="btn btn-success btn-sm" data-bs-toggle="collapse" data-bs-target="#collapseNovoOperador">
+                        <i class="bi bi-person-plus-fill me-1"></i> Novo Operador
+                    </button>
+                </div>
+
+                <!-- Formulário Colapsável para Cadastrar Operador -->
+                <div class="collapse border-bottom" id="collapseNovoOperador">
+                    <div class="card-body bg-body-tertiary">
+                        <form method="POST" action="{{ url_for('minha_conta') }}" class="row g-3 align-items-end">
+                            <input type="hidden" name="acao" value="novo_operador">
+
+                            <div class="col-md-4">
+                                <label class="form-label small fw-semibold">Nome do Operador</label>
+                                <input type="text" name="op_nome" class="form-control form-control-sm" placeholder="Ex: João Caixa" required>
+                            </div>
+
+                            <div class="col-md-4">
+                                <label class="form-label small fw-semibold">E-mail de Login</label>
+                                <input type="email" name="op_email" class="form-control form-control-sm" placeholder="operador@loja.com" required>
+                            </div>
+
+                            <div class="col-md-2">
+                                <label class="form-label small fw-semibold">Senha Inicial</label>
+                                <input type="password" name="op_senha" class="form-control form-control-sm" placeholder="Mín. 6 dígitos" minlength="6" required>
+                            </div>
+
+                            <div class="col-md-2">
+                                <button type="submit" class="btn btn-success btn-sm w-100">
+                                    <i class="bi bi-check-lg me-1"></i> Cadastrar
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+
+                <!-- Lista de Operadores Cadastrados -->
+                <div class="card-body p-0">
+                    {% if operadores %}
+                        <div class="table-responsive">
+                            <table class="table table-hover align-middle mb-0">
+                                <thead class="table-dark">
+                                    <tr>
+                                        <th class="ps-3">Nome</th>
+                                        <th>E-mail</th>
+                                        <th class="text-center">Status</th>
+                                        <th class="text-end pe-3">Ação</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for op in operadores %}
+                                    <tr>
+                                        <td class="ps-3 fw-semibold">{{ op.nome }}</td>
+                                        <td class="text-body-secondary">{{ op.email }}</td>
+                                        <td class="text-center">
+                                            {% if op.ativo %}
+                                                <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle">Ativo</span>
+                                            {% else %}
+                                                <span class="badge bg-danger-subtle text-danger-emphasis border border-danger-subtle">Bloqueado</span>
+                                            {% endif %}
+                                        </td>
+                                        <td class="text-end pe-3">
+                                            <form method="POST" action="{{ url_for('minha_conta') }}" class="d-inline">
+                                                <input type="hidden" name="acao" value="toggle_operador">
+                                                <input type="hidden" name="operador_id" value="{{ op.id }}">
+                                                {% if op.ativo %}
+                                                    <button type="submit" class="btn btn-outline-danger btn-sm">
+                                                        <i class="bi bi-slash-circle me-1"></i> Bloquear
+                                                    </button>
+                                                {% else %}
+                                                    <button type="submit" class="btn btn-outline-success btn-sm">
+                                                        <i class="bi bi-check-circle me-1"></i> Reativar
+                                                    </button>
+                                                {% endif %}
+                                            </form>
+                                        </td>
+                                    </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    {% else %}
+                        <div class="text-center py-4 text-body-secondary">
+                            <i class="bi bi-people fs-3 d-block mb-2 opacity-50"></i>
+                            <p class="small mb-0">Nenhum operador cadastrado para esta loja ainda.</p>
+                        </div>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

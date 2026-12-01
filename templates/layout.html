@@ -111,7 +111,8 @@
                                 <ul class="dropdown-menu dropdown-menu-end shadow-sm">
                                     <li>
                                         <a class="dropdown-item" href="/minha-conta">
-                                            <i class="bi bi-person-gear me-2 text-primary"></i>Minha Conta &amp; Equipe
+                                            <i class="bi bi-person-gear me-2"></i>
+                                            {{ 'Minha Conta & Equipe' if usuario_atual.cargo == 'ADMIN' else 'Minha Conta' }}
                                         </a>
                                     </li>
                                     {% if usuario_atual.cargo == 'ADMIN' %}
