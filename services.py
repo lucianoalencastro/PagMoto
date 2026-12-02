@@ -579,7 +579,11 @@ class FechamentoService:
 
             if loja.modo_calculo == "FAIXAS":
                 for f in faixas:
-                    qtd = int(form_data.get(f"faixa_{mb.id}_{f.id}") or 0)
+                    qtd = int(
+                        form_data.get(f"qtd_{mb.id}_{f.id}")
+                        or form_data.get(f"faixa_{mb.id}_{f.id}")
+                        or 0
+                    )
                     valor_unit = Decimal(str(f.valor))
                     total_faixas += valor_unit * qtd
 
@@ -591,8 +595,12 @@ class FechamentoService:
                     ))
 
             info_avulsas = entregas_por_mb.get(mb.id, {"qtd": 0, "valor": Decimal("0.00")})
-            qtd_avulsas = info_avulsas["qtd"]
-            val_avulsas = info_avulsas["valor"]
+            if loja.modo_calculo == "TELE_A_TELE" and info_avulsas["qtd"] == 0:
+                qtd_avulsas = int(form_data.get(f"qtd_tele_{mb.id}") or 0)
+                val_avulsas = self._to_decimal(form_data.get(f"valor_tele_{mb.id}"))
+            else:
+                qtd_avulsas = info_avulsas["qtd"]
+                val_avulsas = info_avulsas["valor"]
 
             total_entregas = total_faixas + val_avulsas
             total_a_pagar = total_entregas + encostada + extra + haver_anterior - consumo - motoboy_reteve
