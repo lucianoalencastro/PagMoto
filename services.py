@@ -415,6 +415,9 @@ class FechamentoService:
         loja = self.repo.get_loja_com_detalhes(loja_id)
         data_ref = datetime.strptime(data_str, "%Y-%m-%d").date() if data_str else date.today()
         turno_ref = self._normalizar_turno(loja, turno_str)
+        if self.repo.get_fechamento_por_data_e_turno(loja_id, data_ref, turno_ref):
+            return {"ok": False, "bloqueado": True}
+
 
         dados_salvar = {
             "linhas": payload_planilha.get("linhas", {}),
@@ -498,27 +501,25 @@ class FechamentoService:
         }
 
     def salvar_fechamento(self, loja_id: int, form_data):
-        data_str = form_data.get("data_fechamento")
+        data_str = form_data.get("data_fechamento") or form_data.get("data")
         data_ref = datetime.strptime(data_str, "%Y-%m-%d").date()
 
         loja = self.repo.get_loja_com_detalhes(loja_id)
-        turno_ref = self._normalizar_turno(loja, form_data.get("turno_fechamento"))
+        turno_ref = self._normalizar_turno(loja, form_data.get("turno_fechamento") or form_data.get("turno"))
         valor_encostada_padrao = Decimal(str(loja.valor_encostada_padrao or 0))
-
+        
         fechamento = self.repo.get_fechamento_por_data_e_turno(loja_id, data_ref, turno_ref)
-        if not fechamento:
-            fechamento = FechamentoDiario(loja_id=loja_id, data=data_ref, turno=turno_ref)
-            db.session.add(fechamento)
-            db.session.flush()
-        else:
-            fechamento.linhas.clear()
-            fechamento.recebimentos.clear()
-            db.session.flush()
+        if fechamento:
+            raise ValueError("Este fechamento já foi finalizado e não pode mais ser alterado.")
+
+        fechamento = FechamentoDiario(loja_id=loja_id, data=data_ref, turno=turno_ref)
+        db.session.add(fechamento)
+        db.session.flush()
 
         fechamento.observacoes = form_data.get("observacoes", "").strip()
 
         rec_mbs = form_data.getlist("rec_motoboy_id[]")
-        rec_pedidos = form_data.getlist("rec_pedido[]")
+        rec_pedidos = form_data.getlist("rec_numero_pedido[]") or form_data.getlist("rec_pedido[]")
         rec_valores = form_data.getlist("rec_valor[]")
         rec_origens = form_data.getlist("rec_origem[]")
         rec_status_list = form_data.getlist("rec_status[]")
@@ -528,10 +529,10 @@ class FechamentoService:
         for idx, (mb_id, pedido, val) in enumerate(zip(rec_mbs, rec_pedidos, rec_valores)):
             val_dec = self._to_decimal(val)
             origem = rec_origens[idx] if idx < len(rec_origens) and rec_origens[idx] else "MANUAL"
-            status = rec_status_list[idx] if idx < len(rec_status_list) and rec_status_list[idx] else "CONFERIDO"
-            retido_flag = (rec_retidos[idx] == "1") if idx < len(rec_retidos) else False
+            status = rec_status_list[idx] if idx < len(rec_status_list) and rec_status_list[idx] else "PENDENTE"
+            retido_flag = (status == "RETIDO") or (rec_retidos[idx] == "1" if idx < len(rec_retidos) else False)
 
-            if mb_id and pedido.strip() and val_dec > 0 and status != "CANCELADO":
+            if mb_id and (pedido.strip() or val_dec > 0) and status != "CANCELADO":
                 mb_int = int(mb_id)
                 if retido_flag:
                     retido_calculado_mb[mb_int] = retido_calculado_mb.get(mb_int, Decimal("0.00")) + val_dec
@@ -557,27 +558,28 @@ class FechamentoService:
                 info["valor"] += Decimal(str(ent.valor_taxa or 0))
 
         for mb in motoboys:
-            prefix = f"mb_{mb.id}_"
-
-            encostada_opcao = form_data.get(f"{prefix}encostada", "nao")
-            encostada = valor_encostada_padrao if encostada_opcao == "sim" else Decimal("0.00")
+            encostada_raw = str(form_data.get(f"encostada_{mb.id}", "0")).strip().lower()
+            if encostada_raw in ("sim", "1", "true"):
+                encostada = valor_encostada_padrao
+            else:
+                encostada = self._to_decimal(encostada_raw)
 
             haver_anterior = Decimal(str(self.repo.get_ultimo_haver_motoboy(mb.id, data_ref, turno_ref)))
 
-            extra = self._to_decimal(form_data.get(f"{prefix}extra"))
-            consumo = self._to_decimal(form_data.get(f"{prefix}consumo"))
-            motoboy_reteve = retido_calculado_mb.get(mb.id, self._to_decimal(form_data.get(f"{prefix}motoboy_reteve")))
-            valor_pago = self._to_decimal(form_data.get(f"{prefix}valor_pago"))
-            forma_pagamento = form_data.get(f"{prefix}forma_pagamento", "Pix")
-            valor_pago_2 = self._to_decimal(form_data.get(f"{prefix}valor_pago_2"))
-            forma_pagamento_2 = form_data.get(f"{prefix}forma_pagamento_2") if valor_pago_2 > 0 else None
+            extra = self._to_decimal(form_data.get(f"extra_{mb.id}"))
+            consumo = self._to_decimal(form_data.get(f"consumo_{mb.id}"))
+            motoboy_reteve = retido_calculado_mb.get(mb.id, self._to_decimal(form_data.get(f"motoboy_reteve_{mb.id}")))
+            valor_pago = self._to_decimal(form_data.get(f"valor_pago_{mb.id}"))
+            forma_pagamento = form_data.get(f"forma_pagamento_{mb.id}", "Pix")
+            valor_pago_2 = self._to_decimal(form_data.get(f"valor_pago_2_{mb.id}"))
+            forma_pagamento_2 = form_data.get(f"forma_pagamento_2_{mb.id}") if valor_pago_2 > 0 else None
 
             total_faixas = Decimal("0.00")
             itens_faixa = []
 
             if loja.modo_calculo == "FAIXAS":
                 for f in faixas:
-                    qtd = int(form_data.get(f"{prefix}faixa_{f.id}") or 0)
+                    qtd = int(form_data.get(f"faixa_{mb.id}_{f.id}") or 0)
                     valor_unit = Decimal(str(f.valor))
                     total_faixas += valor_unit * qtd
 

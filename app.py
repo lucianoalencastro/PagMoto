@@ -1,4 +1,5 @@
 import os
+from datetime import date
 from flask import Flask, flash, redirect, render_template, request, session, Response, jsonify
 from sqlalchemy import text, inspect
 from models import db, Usuario, Loja
@@ -132,10 +133,16 @@ def index():
     loja_id = session["loja_id"]
 
     if request.method == "POST":
-        result = fechamento_service.salvar_fechamento(loja_id, request.form)
-        flash("Fechamento salvo com sucesso!", "success")
-        turno = result.get("turno", "UNICO")
-        return redirect(f"/?data={result['data']}&turno={turno}")
+        data_form = request.form.get("data_fechamento") or date.today().strftime("%Y-%m-%d")
+        turno_form = request.form.get("turno_fechamento") or "UNICO"
+        try:
+            result = fechamento_service.salvar_fechamento(loja_id, request.form)
+            flash("Fechamento salvo com sucesso!", "success")
+            turno = result.get("turno", turno_form)
+            return redirect(f"/?data={result['data']}&turno={turno}")
+        except ValueError as e:
+            flash(str(e), "danger")
+            return redirect(f"/?data={data_form}&turno={turno_form}")
 
     data_query = request.args.get("data")
     turno_query = request.args.get("turno")

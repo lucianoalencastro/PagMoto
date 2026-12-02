@@ -25,6 +25,16 @@
             </small>
         </div>
 
+        {% if ja_salvo %}
+            <div class="alert alert-warning d-flex align-items-center justify-content-between py-2 mb-3 no-print">
+                <div>
+                    <i class="bi bi-lock-fill me-2"></i>
+                    <strong>Fechamento Finalizado:</strong> Esta planilha já foi fechada e está bloqueada para alterações.
+                </div>
+                <span class="badge bg-dark">Somente Leitura</span>
+            </div>
+        {% endif %}
+
         <!-- CONTROLES DE DATA, TURNO, PRIVACIDADE E PDF -->
         <div class="d-flex flex-wrap align-items-center gap-2 no-print">
             <form method="GET" action="/" class="d-flex align-items-center gap-2">
@@ -57,9 +67,11 @@
         </div>
     {% else %}
 
-    <form id="form-fechamento" method="POST" action="/">
+    <form method="POST" action="/?data={{ data_ref }}&turno={{ turno_ref }}" id="form-fechamento" onsubmit="return confirmarSalvarFechamento();">
         <input type="hidden" name="data" id="input-data" value="{{ data_ref }}">
         <input type="hidden" name="turno" id="input-turno" value="{{ turno_ref or 'UNICO' }}">
+        <input type="hidden" name="data_fechamento" value="{{ data_ref }}">
+        <input type="hidden" name="turno_fechamento" value="{{ turno_ref or 'UNICO' }}">
 
         <!-- CARD DA PLANILHA PRINCIPAL -->
         <div class="card shadow-sm mb-3">
@@ -367,11 +379,13 @@
                         <textarea name="observacoes" id="campo-observacoes" rows="4" class="form-control mb-3 campo-rascunho"
                                   placeholder="Anote ocorrências, vales ou observações do turno...">{{ observacoes }}</textarea>
 
-                        <div class="d-grid no-print">
-                            <button type="submit" class="btn btn-success btn-lg fw-bold shadow-sm">
-                                <i class="bi bi-check2-circle"></i> Salvar Fechamento
-                            </button>
-                        </div>
+                       {% if not ja_salvo %}
+                            <div class="d-grid no-print">
+                                <button type="submit" class="btn btn-success btn-lg fw-bold shadow-sm">
+                                    <i class="bi bi-check2-circle"></i> Salvar Fechamento
+                                </button>
+                            </div>
+                        {% endif %}
                     </div>
                 </div>
             </div>
@@ -716,6 +730,23 @@
             }
         }
     });
+
+    function confirmarSalvarFechamento() {
+    {% if ja_salvo %}
+        alert("Este fechamento já foi finalizado e não pode mais ser alterado.");
+        return false;
+    {% endif %}
+    return confirm("Atenção: Após salvar o fechamento deste turno, a planilha será bloqueada e não poderá mais ser alterada.\n\nDeseja finalizar e salvar agora?");
+}
+
+    {% if ja_salvo %}
+    document.addEventListener('DOMContentLoaded', () => {
+        document.querySelectorAll('#form-fechamento input, #form-fechamento select, #form-fechamento textarea, #tbody-dinheiro input, #tbody-dinheiro select, #tbody-dinheiro button').forEach(el => {
+            el.setAttribute('disabled', 'disabled');
+        });
+        clearTimeout(timerRascunho);
+    });
+    {% endif %}
 
 </script>
 {% endblock %}
