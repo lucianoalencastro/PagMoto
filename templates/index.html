@@ -73,6 +73,170 @@
         <input type="hidden" name="data_fechamento" value="{{ data_ref }}">
         <input type="hidden" name="turno_fechamento" value="{{ turno_ref or 'UNICO' }}">
 
+    {% if loja_atual.modo_calculo == 'TELE_A_TELE' %}
+        <!-- MODO TELE A TELE: CARDS INDIVIDUAIS POR MOTOBOY -->
+        <div class="row g-3 mb-3">
+            {% for item in linhas %}
+            {% set mb = item.motoboy %}
+            {% set entregas_mb = entregas_turno|selectattr('motoboy_id', 'equalto', mb.id)|list %}
+            <div class="col-md-6 col-xl-4">
+                <div class="card shadow-sm h-100 linha-motoboy" data-motoboy-id="{{ mb.id }}">
+                    <div class="card-header py-2 d-flex justify-content-between align-items-center">
+                        <div>
+                            <div class="fw-bold">{{ mb.nome }}</div>
+                            <small class="text-body-secondary">
+                                <span id="qtd-teles-mb-{{ mb.id }}">{{ entregas_mb|length }}</span> entrega(s) no turno
+                            </small>
+                        </div>
+                        <div class="d-flex align-items-center gap-1">
+                            {% if mb.telefone %}
+                            <button type="button" class="btn btn-outline-success btn-sm"
+                                    onclick="enviarResumoWhatsApp({{ mb.id }}, '{{ mb.nome|e }}', '{{ mb.telefone|e }}', '{{ mb.token_acesso or '' }}')"
+                                    title="Enviar resumo no WhatsApp">
+                                <i class="bi bi-whatsapp"></i>
+                            </button>
+                            {% endif %}
+                            {% if not ja_salvo and loja_atual.pdv_tipo and loja_atual.pdv_tipo != 'MANUAL' %}
+                            <button type="button" class="btn btn-outline-primary btn-sm"
+                                    onclick="sincronizarMotoboyPDV({{ mb.id }}, this)" title="Sincronizar PDV">
+                                <i class="bi bi-arrow-repeat"></i>
+                            </button>
+                            {% endif %}
+                        </div>
+                    </div>
+
+                    <div class="card-body d-flex flex-column justify-content-between p-3">
+                        <!-- LANÇAR NOVA TELE RÁPIDA (QUANDO ABERTO) -->
+                        {% if not ja_salvo %}
+                            <div class="input-group input-group-sm mb-2 no-print">
+                                <input type="text" id="novo-ped-tele-{{ mb.id }}" class="form-control"
+                                    placeholder="Pedido / Bairro"
+                                    onkeydown="if(event.key==='Enter'){event.preventDefault(); adicionarTeleCard({{ mb.id }});}">
+                                <span class="input-group-text">R$</span>
+                                <input type="text" inputmode="decimal" id="novo-val-tele-{{ mb.id }}"
+                                    class="form-control text-end" placeholder="0,00" style="max-width: 85px;"
+                                    onblur="formatarMoedaTeleInput(this)"
+                                    onkeydown="if(event.key==='Enter'){event.preventDefault(); formatarMoedaTeleInput(this); adicionarTeleCard({{ mb.id }});}">
+                                <button type="button" class="btn btn-primary" onclick="adicionarTeleCard({{ mb.id }})">
+                                    <i class="bi bi-plus-lg"></i>
+                                </button>
+                            </div>
+                        {% endif %}
+
+                        <!-- LISTA VERTICAL DE TELES UMA EMBAIXO DA OUTRA -->
+                        <div class="border rounded p-2 mb-3 bg-body-tertiary" style="max-height: 190px; overflow-y: auto;">
+                            <ul class="list-group list-group-flush small mb-0" id="lista-teles-{{ mb.id }}">
+                                {% for ent in entregas_mb %}
+                                    {% if ent.status_entrega in ['ATIVA', 'CANCELADA_POS_SAIDA'] %}
+                                    <li class="list-group-item bg-transparent px-1 py-1 d-flex justify-content-between align-items-center item-tele-{{ mb.id }}"
+                                        data-valor="{{ '%.2f'|format(ent.valor_taxa|float) }}">
+                                        <span>
+                                            <span class="fw-semibold">{{ ent.numero_pedido or 'Tele' }}</span>
+                                            {% if ent.bairro_ou_distancia %}<span class="text-body-secondary">({{ ent.bairro_ou_distancia }})</span>{% endif %}
+                                        </span>
+                                        <span class="d-flex align-items-center gap-2">
+                                            <span class="fw-bold text-success">R$ {{ "%.2f"|format(ent.valor_taxa|float)|replace('.', ',') }}</span>
+                                            {% if not ja_salvo %}
+                                            <button type="button" class="btn btn-link text-danger p-0 lh-1 no-print"
+                                                    onclick="removerTeleCard({{ ent.id }}, {{ mb.id }}, this)" title="Remover tele">
+                                                <i class="bi bi-x-circle"></i>
+                                            </button>
+                                            {% endif %}
+                                        </span>
+                                    </li>
+                                    {% endif %}
+                                {% else %}
+                                    <li class="text-center text-body-secondary py-2 vazio-tele-{{ mb.id }}">Nenhuma tele lançada</li>
+                                {% endfor %}
+                            </ul>
+                        </div>
+
+                        <input type="hidden" class="campo-valor-tele" id="input-soma-tele-{{ mb.id }}"
+                            value="{{ '%.2f'|format(item.valor_entregas_avulsas or 0) }}">
+
+                        <!-- RESUMO FINANCEIRO NO RODAPÉ DO CARD -->
+                        <div class="small border-top pt-2">
+                            <div class="d-flex justify-content-between mb-1">
+                                <span class="text-body-secondary">(+) Soma das Teles:</span>
+                                <span class="fw-bold text-success" id="display-soma-tele-{{ mb.id }}">
+                                    R$ {{ "%.2f"|format(item.valor_entregas_avulsas or 0)|replace('.', ',') }}
+                                </span>
+                            </div>
+
+                            <div class="d-flex justify-content-between align-items-center mb-1">
+                                <span class="text-body-secondary">(+) Encostada:</span>
+                                <select name="encostada_{{ mb.id }}" class="form-select form-select-sm campo-calculo campo-encostada" style="width: 130px;">
+                                    <option value="{{ valor_encostada_padrao }}" {% if item.encostada and item.encostada > 0 %}selected{% endif %}>
+                                        Sim (R$ {{ "%.2f"|format(valor_encostada_padrao)|replace('.', ',') }})
+                                    </option>
+                                    <option value="0" {% if not item.encostada or item.encostada == 0 %}selected{% endif %}>
+                                        Não (R$ 0,00)
+                                    </option>
+                                </select>
+                            </div>
+
+                            <div class="d-flex justify-content-between align-items-center mb-1">
+                                <span class="text-body-secondary">(+) Extra:</span>
+                                <input type="number" step="0.01" min="0" name="extra_{{ mb.id }}"
+                                    class="form-control form-control-sm text-end campo-calculo campo-extra" style="width: 95px;"
+                                    value="{{ '%.2f'|format(item.extra) if item.extra and item.extra > 0 else '' }}" placeholder="0.00">
+                            </div>
+
+                            <div class="d-flex justify-content-between align-items-center mb-1">
+                                <span class="text-body-secondary">(-) Consumo / Vale:</span>
+                                <input type="number" step="0.01" min="0" name="consumo_{{ mb.id }}"
+                                    class="form-control form-control-sm text-end campo-calculo campo-consumo" style="width: 95px;"
+                                    value="{{ '%.2f'|format(item.consumo) if item.consumo and item.consumo > 0 else '' }}" placeholder="0.00">
+                            </div>
+
+                            <div class="d-flex justify-content-between mb-1">
+                                <span class="text-body-secondary">(+) Haver Anterior:</span>
+                                <span class="fw-semibold">R$ {{ "%.2f"|format(item.haver_anterior)|replace('.', ',') }}</span>
+                                <input type="hidden" class="campo-haver-ant" value="{{ '%.2f'|format(item.haver_anterior) }}">
+                            </div>
+
+                            <div class="d-flex justify-content-between mb-2">
+                                <span class="text-body-secondary">(-) Dinheiro Retido:</span>
+                                <span class="fw-semibold text-danger display-retido">R$ 0,00</span>
+                                <input type="hidden" name="motoboy_reteve_{{ mb.id }}" class="input-retido" value="0.00">
+                            </div>
+
+                            <div class="d-flex justify-content-between align-items-center p-2 rounded mb-2 col-total-pagar fw-bold"
+                                style="background-color: var(--pm-total-bg); color: var(--pm-total-text);">
+                                <span>(=) TOTAL A PAGAR:</span>
+                                <span class="fs-6 display-total-pagar">R$ 0,00</span>
+                            </div>
+
+                            <div class="d-flex justify-content-between align-items-center gap-1 mb-2">
+                                <input type="number" step="0.01" min="0" name="valor_pago_{{ mb.id }}"
+                                    class="form-control form-control-sm text-end campo-calculo campo-pago-1"
+                                    value="{{ '%.2f'|format(item.valor_pago) if item.valor_pago and item.valor_pago > 0 else '' }}" placeholder="Pago R$">
+                                <select name="forma_pagamento_{{ mb.id }}" class="form-select form-select-sm campo-rascunho" style="width: 110px;">
+                                    <option value="Pix" {% if item.forma_pagamento == 'Pix' %}selected{% endif %}>Pix</option>
+                                    <option value="Dinheiro" {% if item.forma_pagamento == 'Dinheiro' %}selected{% endif %}>Dinheiro</option>
+                                </select>
+                            </div>
+
+                            <div class="text-center">
+                                <span class="badge bg-secondary-subtle text-secondary-emphasis border display-novo-haver w-100 py-1">Quitado</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+
+        <div class="card shadow-sm mb-3">
+            <div class="card-body py-2 d-flex flex-wrap justify-content-between align-items-center gap-3 fw-bold">
+                <span>Total a Pagar: <span class="text-success" id="total-geral-pagar">R$ 0,00</span></span>
+                <span>Total Pago: <span class="text-primary" id="total-geral-pago">R$ 0,00</span></span>
+                <span>Saldo Haver: <span id="total-geral-haver">R$ 0,00</span></span>
+            </div>
+        </div>
+
+    {% else %}
+
         <!-- CARD DA PLANILHA PRINCIPAL -->
         <div class="card shadow-sm mb-3">
             <div class="card-header py-2 d-flex justify-content-between align-items-center">
@@ -89,18 +253,13 @@
                     <thead class="text-center">
                         <tr>
                             <th class="text-start">Motoboy</th>
-
-                            {% if loja_atual.modo_calculo == 'TELE_A_TELE' %}
-                                <th>Qtd. Entregas</th>
-                                <th class="text-success">Soma Taxas (R$)</th>
-                            {% else %}
+                        
                                 {% for f in faixas %}
-                                <th>
-                                    {{ f.descricao }}<br>
-                                    <span class="text-success fw-bold">R$ {{ "%.2f"|format(f.valor)|replace('.', ',') }}</span>
-                                </th>
-                                {% endfor %}
-                            {% endif %}
+                                    <th>
+                                        {{ f.descricao }}<br>
+                                        <span class="text-success fw-bold">R$ {{ "%.2f"|format(f.valor)|replace('.', ',') }}</span>
+                                    </th>
+                                {% endfor %} 
 
                             <th>Encostada / Extra<br><span class="text-success fw-normal">(+ R$)</span></th>
                             <th>Consumo<br><span class="text-danger fw-normal">(- R$)</span></th>
@@ -130,30 +289,17 @@
                                 {% endif %}
                             </td>
 
-                            <!-- TELE A TELE OU FAIXAS DE KM -->
-                            {% if loja_atual.modo_calculo == 'TELE_A_TELE' %}
-                                <td class="text-center dado-sensivel">
-                                    <input type="number" min="0" name="qtd_tele_{{ mb.id }}"
-                                           class="form-control form-control-sm input-qtd mx-auto campo-calculo"
-                                           value="{{ item.qtd_tele if item.qtd_tele else '' }}" placeholder="0">
-                                </td>
-                                <td class="text-center dado-sensivel">
-                                    <input type="number" step="0.01" min="0" name="valor_tele_{{ mb.id }}"
-                                           class="form-control form-control-sm input-moeda mx-auto campo-calculo campo-valor-tele"
-                                           value="{{ '%.2f'|format(item.valor_tele) if item.valor_tele and item.valor_tele > 0 else '' }}" placeholder="0.00">
-                                </td>
-                            {% else %}
-                                {% for f in faixas %}
-                                {% set qtd_atual = item.qtds.get(f.id, 0) %}
-                                <td class="text-center dado-sensivel">
-                                    <input type="number" min="0"
-                                           name="qtd_{{ mb.id }}_{{ f.id }}"
-                                           data-valor-faixa="{{ f.valor }}"
-                                           class="form-control form-control-sm input-qtd mx-auto campo-calculo campo-faixa"
-                                           value="{{ qtd_atual if qtd_atual > 0 else '' }}" placeholder="0">
-                                </td>
-                                {% endfor %}
-                            {% endif %}
+                            <!-- FAIXAS DE KM -->
+                            {% for f in faixas %}
+                            {% set qtd_atual = item.qtds.get(f.id, 0) %}
+                            <td class="text-center dado-sensivel">
+                                <input type="number" min="0"
+                                       name="qtd_{{ mb.id }}_{{ f.id }}"
+                                       data-valor-faixa="{{ f.valor }}"
+                                       class="form-control form-control-sm input-qtd mx-auto campo-calculo campo-faixa"
+                                       value="{{ qtd_atual if qtd_atual > 0 else '' }}" placeholder="0">
+                            </td>
+                            {% endfor %}
 
                             <!-- ENCOSTADA / EXTRA -->
                             <td class="dado-sensivel">
@@ -290,6 +436,8 @@
                 </table>
             </div>
         </div>
+        </div> <!-- fechamento do card da tabela principal -->
+    {% endif %}
 
         <!-- PARTE INFERIOR LADO A LADO: RECEBIMENTOS EM DINHEIRO E OBSERVAÇÕES -->
         <div class="row g-3 mb-4">
@@ -301,9 +449,11 @@
                             <h6 class="mb-0 fw-bold">Recebimentos em Dinheiro (Pedidos)</h6>
                             <small class="text-body-secondary">Marque como <strong>Retido</strong> se o motoboy ficou com o dinheiro.</small>
                         </div>
-                        <button type="button" class="btn btn-outline-success btn-sm no-print" onclick="adicionarLinhaDinheiro()">
-                            <i class="bi bi-plus-circle"></i> Adicionar Pedido
+                        {% if not ja_salvo %}
+                        <button type="button" class="btn btn-outline-success btn-sm" onclick="adicionarLinhaDinheiro()">
+                            <i class="bi bi-plus-lg"></i> Adicionar Pedido
                         </button>
+                        {% endif %}                    
                     </div>
 
                     <div class="table-responsive">
@@ -348,9 +498,13 @@
                                         </select>
                                     </td>
                                     <td class="text-center no-print">
+                                        {% if not ja_salvo %}
                                         <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2" onclick="removerLinhaDinheiro(this)">
                                             <i class="bi bi-trash"></i>
                                         </button>
+                                        {% else %}
+                                        <i class="bi bi-lock-fill text-body-secondary" title="Fechamento finalizado"></i>
+                                        {% endif %}
                                     </td>
                                 </tr>
                                 {% endfor %}
@@ -747,6 +901,121 @@
         clearTimeout(timerRascunho);
     });
     {% endif %}
+
+    function formatarMoedaTeleInput(input) {
+        let raw = String(input.value || '').trim().replace(/\s+/g, '');
+        if (!raw) return;
+        // Se digitou só número inteiro (ex: "10"), formata como "10,00"
+        if (/^\d+$/.test(raw)) {
+            input.value = raw + ',00';
+            return;
+        }
+        const num = parseNum(raw);
+        if (num > 0) {
+            input.value = num.toFixed(2).replace('.', ',');
+        }
+    }
+
+    async function adicionarTeleCard(mbId) {
+        const pedInput = document.getElementById(`novo-ped-tele-${mbId}`);
+        const valInput = document.getElementById(`novo-val-tele-${mbId}`);
+        const valor = parseNum(valInput.value);
+        if (valor <= 0) {
+            valInput.focus();
+            return;
+        }
+
+        const resp = await fetch('/api/entregas', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                data: DATA_REF,
+                turno: TURNO_ATUAL,
+                motoboy_id: mbId,
+                numero_pedido: pedInput.value.trim(),
+                valor_taxa: valor.toFixed(2)
+            })
+        });
+        const res = await resp.json();
+        if (res.success) {
+            await enviarRascunhoServidor();
+            window.location.reload();
+        } else {
+            alert(res.message || 'Erro ao lançar tele.');
+        }
+    }
+
+    async function removerTeleCard(entregaId, mbId, btn) {
+        const resp = await fetch(`/api/entregas/${entregaId}/remover`, { method: 'POST' });
+        const res = await resp.json();
+        if (res.success) {
+            await enviarRascunhoServidor();
+            window.location.reload();
+        }
+    }
+
+
+    function enviarResumoWhatsApp(mbId, nomeMb, telefone, tokenExtrato) {
+        const telLimpo = String(telefone || '').replace(/\D/g, '');
+        if (!telLimpo) {
+            alert('Este motoboy não possui telefone/WhatsApp cadastrado.');
+            return;
+        }
+        const telWhats = telLimpo.startsWith('55') ? telLimpo : '55' + telLimpo;
+
+        const container = document.querySelector(`.linha-motoboy[data-motoboy-id="${mbId}"]`);
+        if (!container) return;
+
+        let linhasEntregas = [];
+        // Modo Tele a Tele (lista vertical)
+        container.querySelectorAll(`.item-tele-${mbId}`).forEach(li => {
+            const texto = li.innerText.replace(/\s+/g, ' ').trim();
+            if (texto) linhasEntregas.push(`• ${texto}`);
+        });
+        // Modo Faixas de KM (caso usado na tabela)
+        container.querySelectorAll('.campo-faixa').forEach(inp => {
+            const qtd = parseInt(inp.value) || 0;
+            if (qtd > 0) {
+                const val = parseFloat(inp.dataset.valorFaixa || '0');
+                linhasEntregas.push(`• ${qtd}x R$ ${val.toFixed(2).replace('.', ',')} = R$ ${(qtd * val).toFixed(2).replace('.', ',')}`);
+            }
+        });
+
+        const encostada = parseNum(container.querySelector('.campo-encostada')?.value);
+        const extra = parseNum(container.querySelector('.campo-extra')?.value);
+        const consumo = parseNum(container.querySelector('.campo-consumo')?.value);
+        const haverAnt = parseNum(container.querySelector('.campo-haver-ant')?.value);
+        const retido = parseNum(container.querySelector('.input-retido')?.value);
+        const pago1 = parseNum(container.querySelector('.campo-pago-1')?.value);
+        const pago2 = parseNum(container.querySelector('.campo-pago-2')?.value);
+        const totalPago = pago1 + pago2;
+        const totalPagarTxt = container.querySelector('.display-total-pagar')?.innerText.trim() || 'R$ 0,00';
+        const saldoFinalTxt = container.querySelector('.display-novo-haver')?.innerText.trim() || 'Quitado';
+
+        let msg = `*Fechamento - {{ loja_atual.nome }}*\n`;
+        msg += `👤 *Motoboy:* ${nomeMb}\n`;
+        msg += `📅 *Data:* {{ data_formatada }}{% if loja_atual.trabalha_turnos %} ({{ 'Dia' if turno_ref == 'DIA' else 'Noite' }}){% endif %}\n\n`;
+
+        if (linhasEntregas.length > 0) {
+            msg += `*Entregas:*\n${linhasEntregas.join('\n')}\n\n`;
+        }
+        if (encostada > 0) msg += `(+) Encostada: R$ ${encostada.toFixed(2).replace('.', ',')}\n`;
+        if (extra > 0) msg += `(+) Extra: R$ ${extra.toFixed(2).replace('.', ',')}\n`;
+        if (Math.abs(haverAnt) > 0.009) msg += `(${haverAnt > 0 ? '+' : '-'}) Saldo Anterior: R$ ${Math.abs(haverAnt).toFixed(2).replace('.', ',')}\n`;
+        if (consumo > 0) msg += `(-) Consumo/Vale: R$ ${consumo.toFixed(2).replace('.', ',')}\n`;
+        if (retido > 0) msg += `(-) Dinheiro Retido: R$ ${retido.toFixed(2).replace('.', ',')}\n`;
+
+        msg += `\n*(=) Total a Pagar:* ${totalPagarTxt}\n`;
+        msg += `*Pago:* R$ ${totalPago.toFixed(2).replace('.', ',')}\n`;
+        msg += `*Situação:* ${saldoFinalTxt}`;
+
+        if (tokenExtrato) {
+            const urlExtrato = `${window.location.origin}/extrato/${tokenExtrato}`;
+            msg += `\n\n📲 Acompanhe seu extrato completo:\n${urlExtrato}`;
+        }
+
+        window.open(`https://wa.me{telWhats}?text=${encodeURIComponent(msg)}`, '_blank');
+    }
 
 </script>
 {% endblock %}

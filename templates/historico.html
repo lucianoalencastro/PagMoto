@@ -1,185 +1,295 @@
 {% extends "layout.html" %}
-
-{% block title %}Histórico & Extratos{% endblock %}
+{% block title %}Histórico & Extratos - {{ loja_atual.nome }}{% endblock %}
 
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-3">
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
     <div>
-        <h4 class="fw-bold mb-0">Histórico de Fechamentos</h4>
-        <small class="text-muted">Consulte dias anteriores ou filtre o extrato individual de um motoboy.</small>
+        <h4 class="mb-0 fw-bold">
+            <i class="bi bi-clock-history text-primary me-2"></i>Histórico de Fechamentos
+        </h4>
+        <small class="text-body-secondary">
+            Consulte dias anteriores ou filtre o extrato individual de um motoboy.
+        </small>
     </div>
-    <a href="/" class="btn btn-dark btn-sm fw-semibold">+ Novo / Fechamento de Hoje</a>
+    <a href="/" class="btn btn-success btn-sm fw-semibold shadow-sm">
+        <i class="bi bi-plus-lg me-1"></i> Novo / Fechamento de Hoje
+    </a>
 </div>
 
-<!-- Barra de Filtros -->
-<div class="card shadow-sm border-0 mb-4">
-    <div class="card-body">
-        <form action="/historico" method="get" class="row g-3 align-items-end">
-            <div class="col-md-4">
-                <label for="motoboy_id" class="form-label small fw-semibold">Filtrar por Motoboy (Extrato)</label>
-                <select name="motoboy_id" id="motoboy_id" class="form-select">
-                    <option value="0">Todos (Visão Geral por Dia)</option>
+<!-- FILTROS DE BUSCA -->
+<div class="card shadow-sm mb-3">
+    <div class="card-body py-3">
+        <form method="GET" action="/historico" class="row g-2 align-items-end">
+            <div class="col-sm-12 col-md-4">
+                <label class="form-label small fw-semibold mb-1">Filtrar por Motoboy (Extrato)</label>
+                <select name="motoboy_id" class="form-select form-select-sm">
+                    <option value="">Todos (Visão Geral por Dia)</option>
                     {% for mb in motoboys %}
-                        <option value="{{ mb.id }}" {% if filtros.motoboy_id == mb.id %}selected{% endif %}>
-                            {{ mb.nome }} {% if not mb.ativo %}(Inativo){% endif %}
-                        </option>
+                    <option value="{{ mb.id }}" {% if filtros.motoboy_id == mb.id %}selected{% endif %}>
+                        {{ mb.nome }} {% if not mb.ativo %}(Inativo){% endif %}
+                    </option>
                     {% endfor %}
                 </select>
             </div>
-
-            <div class="col-md-3">
-                <label for="data_inicio" class="form-label small fw-semibold">Data Inicial</label>
-                <input type="date" name="data_inicio" id="data_inicio" class="form-control" value="{{ filtros.data_inicio }}">
+            <div class="col-sm-6 col-md-3">
+                <label class="form-label small fw-semibold mb-1">Data Inicial</label>
+                <input type="date" name="data_inicio" class="form-control form-control-sm"
+                       value="{{ filtros.data_inicio }}">
             </div>
-
-            <div class="col-md-3">
-                <label for="data_fim" class="form-label small fw-semibold">Data Final</label>
-                <input type="date" name="data_fim" id="data_fim" class="form-control" value="{{ filtros.data_fim }}">
+            <div class="col-sm-6 col-md-3">
+                <label class="form-label small fw-semibold mb-1">Data Final</label>
+                <input type="date" name="data_fim" class="form-control form-control-sm"
+                       value="{{ filtros.data_fim }}">
             </div>
-
-            <div class="col-md-2 d-flex gap-2">
-                <button type="submit" class="btn btn-dark w-100 fw-semibold">Filtrar</button>
+            <div class="col-sm-12 col-md-2 d-flex gap-1">
+                <button type="submit" class="btn btn-dark btn-sm w-100 fw-semibold">
+                    Filtrar
+                </button>
                 {% if filtros.data_inicio or filtros.data_fim or filtros.motoboy_id %}
-                    <a href="/historico" class="btn btn-outline-secondary" title="Limpar filtros">Limpar</a>
+                <a href="/historico" class="btn btn-outline-secondary btn-sm" title="Limpar filtros">
+                    Limpar
+                </a>
                 {% endif %}
             </div>
         </form>
     </div>
 </div>
 
-<!-- Cards de Resumo do Período -->
-<div class="row g-3 mb-4">
+<!-- 3 CARDS DE RESUMO (SOMENTE DETALHE COLORIDO NA LATERAL ESQUERDA) -->
+<div class="row g-3 mb-3">
     <div class="col-md-4">
-        <div class="card shadow-sm border-0 border-start border-4 border-success">
-            <div class="card-body">
-                <small class="text-muted text-uppercase fw-semibold">Total Pago no Período</small>
-                <h4 class="fw-bold text-success mb-0 mt-1">R$ {{ "%.2f"|format(resumo.total_pago)|replace('.', ',') }}</h4>
+        <div class="card shadow-sm h-100 border-0 border-start border-4 border-success">
+            <div class="card-body py-3">
+                <div class="small text-body-secondary fw-semibold text-uppercase">
+                    Total Pago no Período
+                </div>
+                <div class="fs-4 fw-bold text-success mt-1">
+                    R$ {{ "%.2f"|format(resumo.total_pago)|replace('.', ',') }}
+                </div>
             </div>
         </div>
     </div>
 
     <div class="col-md-4">
-        <div class="card shadow-sm border-0 border-start border-4 border-warning">
-            <div class="card-body">
-                <small class="text-muted text-uppercase fw-semibold">
+        <div class="card shadow-sm h-100 border-0 border-start border-4 border-warning">
+            <div class="card-body py-3">
+                <div class="small text-body-secondary fw-semibold text-uppercase">
                     {% if motoboy_selecionado %}Saldo Haver Atual ({{ motoboy_selecionado.nome }}){% else %}Total Haver Gerado{% endif %}
-                </small>
-                <h4 class="fw-bold text-warning mb-0 mt-1">R$ {{ "%.2f"|format(resumo.total_haver)|replace('.', ',') }}</h4>
+                </div>
+                {% set haver_val = resumo.total_haver|float %}
+                <div class="fs-4 fw-bold mt-1 {{ 'text-warning' if haver_val >= 0 else 'text-danger' }}">
+                    R$ {{ "%.2f"|format(haver_val)|replace('.', ',') }}
+                </div>
             </div>
         </div>
     </div>
 
     {% if not motoboy_selecionado %}
     <div class="col-md-4">
-        <div class="card shadow-sm border-0 border-start border-4 border-primary">
-            <div class="card-body">
-                <small class="text-muted text-uppercase fw-semibold">Dinheiro Recebido (Pedidos)</small>
-                <h4 class="fw-bold text-primary mb-0 mt-1">R$ {{ "%.2f"|format(resumo.total_dinheiro)|replace('.', ',') }}</h4>
+        <div class="card shadow-sm h-100 border-0 border-start border-4 border-primary">
+            <div class="card-body py-3">
+                <div class="small text-body-secondary fw-semibold text-uppercase">
+                    Dinheiro Recebido (Pedidos)
+                </div>
+                <div class="fs-4 fw-bold text-primary mt-1">
+                    R$ {{ "%.2f"|format(resumo.total_dinheiro)|replace('.', ',') }}
+                </div>
             </div>
         </div>
     </div>
     {% endif %}
 </div>
 
-<!-- Tabela de Resultados -->
-<div class="card shadow-sm border-0">
+<!-- TABELAS LIMPAS SEM BORDAS VERTICAIS DE COLUNA -->
+{% if motoboy_selecionado %}
+<div class="card shadow-sm">
+    <div class="card-header py-3 d-flex justify-content-between align-items-center bg-transparent">
+        <h5 class="mb-0 fw-bold">Extrato: {{ motoboy_selecionado.nome }}</h5>
+        <span class="badge bg-dark text-white">{{ extrato_motoboy|length }} turno(s)</span>
+    </div>
     <div class="card-body p-0">
-        {% if motoboy_selecionado %}
-            <!-- VISÃO 1: EXTRATO INDIVIDUAL DO MOTOBOY -->
-            <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
-                <h5 class="fw-bold mb-0">Extrato: {{ motoboy_selecionado.nome }}</h5>
-                <span class="badge bg-dark">{{ extrato_motoboy|length }} turno(s)</span>
-            </div>
-
-            {% if not extrato_motoboy %}
-                <div class="p-4 text-center text-muted">Nenhum lançamento encontrado para este motoboy no período selecionado.</div>
-            {% else %}
-                <div class="table-responsive">
-                    <table class="table table-hover align-middle mb-0">
-                        <thead class="table-light">
-                            <tr>
-                                <th class="ps-3">Data</th>
-                                <th class="text-center">Entregas</th>
-                                <th class="text-end">Encostada</th>
-                                <th class="text-end">Consumo</th>
-                                <th class="text-end">Haver Ant.</th>
-                                <th class="text-end">Total a Pagar</th>
-                                <th class="text-end">Valor Pago</th>
-                                <th class="text-center">Forma</th>
-                                <th class="text-end">Novo Haver</th>
-                                <th class="text-end pe-3">Planilha</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for item in extrato_motoboy %}
-                            <tr>
-                                <td class="ps-3 fw-semibold">{{ item.data.strftime('%d/%m/%Y') }}</td>
-                                <td class="text-center"><span class="badge bg-secondary">{{ item.qtd_entregas }}</span></td>
-                                <td class="text-end">R$ {{ "%.2f"|format(item.encostada)|replace('.', ',') }}</td>
-                                <td class="text-end text-danger">- R$ {{ "%.2f"|format(item.consumo)|replace('.', ',') }}</td>
-                                <td class="text-end">R$ {{ "%.2f"|format(item.haver_anterior)|replace('.', ',') }}</td>
-                                <td class="text-end fw-bold">R$ {{ "%.2f"|format(item.total_a_pagar)|replace('.', ',') }}</td>
-                                <td class="text-end text-success fw-semibold">R$ {{ "%.2f"|format(item.valor_pago)|replace('.', ',') }}</td>
-                                <td class="text-center">{{ item.forma_pagamento }}</td>
-                                <td class="text-end fw-bold {% if item.novo_haver > 0 %}text-warning{% endif %}">
-                                    R$ {{ "%.2f"|format(item.novo_haver)|replace('.', ',') }}
-                                </td>
-                                <td class="text-end pe-3">
-                                    <a href="/?data={{ item.data.strftime('%Y-%m-%d') }}" class="btn btn-sm btn-outline-dark">Abrir Dia</a>
-                                </td>
-                            </tr>
-                            {% endfor %}
-                        </tbody>
-                    </table>
-                </div>
-            {% endif %}
-
+        {% if not extrato_motoboy %}
+        <div class="p-4 text-center text-body-secondary">
+            Nenhum lançamento encontrado para este motoboy no período selecionado.
+        </div>
         {% else %}
-            <!-- VISÃO 2: HISTÓRICO GERAL POR DATA -->
-            <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
-                <h5 class="fw-bold mb-0">Dias Fechados</h5>
-                <span class="badge bg-dark">{{ fechamentos|length }} dia(s)</span>
-            </div>
-
-            {% if not fechamentos %}
-                <div class="p-4 text-center text-muted">Nenhum fechamento encontrado para o período selecionado.</div>
-            {% else %}
-                <div class="table-responsive">
-                    <table class="table table-hover align-middle mb-0">
-                        <thead class="table-light">
-                            <tr>
-                                <th class="ps-3">Data</th>
-                                <th class="text-center">Motoboys</th>
-                                <th class="text-center">Entregas</th>
-                                <th class="text-end">Total Pago</th>
-                                <th class="text-end">Haver Gerado</th>
-                                <th class="text-end">Dinheiro (Pedidos)</th>
-                                <th>Observações</th>
-                                <th class="text-end pe-3">Ações</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for f in fechamentos %}
-                            <tr>
-                                <td class="ps-3 fw-bold">{{ f.data.strftime('%d/%m/%Y') }}</td>
-                                <td class="text-center">{{ f.qtd_motoboys }}</td>
-                                <td class="text-center"><span class="badge bg-secondary">{{ f.total_entregas }}</span></td>
-                                <td class="text-end text-success fw-semibold">R$ {{ "%.2f"|format(f.total_pago)|replace('.', ',') }}</td>
-                                <td class="text-end {% if f.total_haver > 0 %}text-warning fw-semibold{% endif %}">
-                                    R$ {{ "%.2f"|format(f.total_haver)|replace('.', ',') }}
-                                </td>
-                                <td class="text-end text-primary">R$ {{ "%.2f"|format(f.total_dinheiro)|replace('.', ',') }}</td>
-                                <td class="text-muted small">{{ (f.observacoes[:35] ~ '...') if f.observacoes and f.observacoes|length > 35 else (f.observacoes or '-') }}</td>
-                                <td class="text-end pe-3">
-                                    <a href="/?data={{ f.data.strftime('%Y-%m-%d') }}" class="btn btn-sm btn-outline-dark">Abrir / Editar</a>
-                                </td>
-                            </tr>
-                            {% endfor %}
-                        </tbody>
-                    </table>
-                </div>
-            {% endif %}
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0" id="tabela-historico">
+                <thead class="bg-body-tertiary">
+                    <tr>
+                        <th>Data</th>
+                        <th class="text-center">Entregas</th>
+                        <th class="text-end">Encostada</th>
+                        <th class="text-end">Consumo</th>
+                        <th class="text-end">Haver Ant.</th>
+                        <th class="text-end">Total a Pagar</th>
+                        <th class="text-end">Valor Pago</th>
+                        <th class="text-center">Forma</th>
+                        <th class="text-end">Novo Haver</th>
+                        <th class="text-end">Planilha</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for item in extrato_motoboy %}
+                    <tr class="linha-paginada {% if loop.index > 10 %}d-none{% endif %}">
+                        <td class="fw-bold text-nowrap">
+                            {{ item.data.strftime('%d/%m/%Y') }}
+                            {% if item.turno and item.turno != 'UNICO' %}
+                                {% if item.turno == 'DIA' %}
+                                <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle ms-1">☀ Dia</span>
+                                {% else %}
+                                <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle ms-1">🌙 Noite</span>
+                                {% endif %}
+                            {% endif %}
+                        </td>
+                        <td class="text-center">
+                            <span class="badge bg-secondary">{{ item.qtd_entregas }}</span>
+                        </td>
+                        <td class="text-end">R$ {{ "%.2f"|format(item.encostada)|replace('.', ',') }}</td>
+                        <td class="text-end text-danger">- R$ {{ "%.2f"|format(item.consumo)|replace('.', ',') }}</td>
+                        <td class="text-end">R$ {{ "%.2f"|format(item.haver_anterior)|replace('.', ',') }}</td>
+                        <td class="text-end fw-bold text-success">R$ {{ "%.2f"|format(item.total_a_pagar)|replace('.', ',') }}</td>
+                        <td class="text-end fw-semibold">R$ {{ "%.2f"|format(item.valor_pago)|replace('.', ',') }}</td>
+                        <td class="text-center small text-body-secondary">{{ item.forma_pagamento }}</td>
+                        <td class="text-end fw-semibold text-warning">R$ {{ "%.2f"|format(item.novo_haver)|replace('.', ',') }}</td>
+                        <td class="text-end text-nowrap">
+                            <a href="/?data={{ item.data.strftime('%Y-%m-%d') }}&turno={{ item.turno }}"
+                               class="btn btn-outline-secondary btn-sm">
+                                Abrir
+                            </a>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
         {% endif %}
     </div>
+    {% if extrato_motoboy|length > 10 %}
+    <div class="card-footer bg-transparent text-center py-2" id="rodape-paginacao">
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="btn-mostrar-mais" onclick="mostrarMaisRegistros()">
+            <i class="bi bi-chevron-down me-1"></i> Mostrar mais (+10)
+        </button>
+        <small class="text-body-secondary ms-2" id="contador-paginacao">
+            Exibindo 10 de {{ [extrato_motoboy|length, 30]|min }} (limite de 30 por visualização)
+        </small>
+    </div>
+    {% endif %}
 </div>
+
+{% else %}
+<div class="card shadow-sm">
+    <div class="card-header py-3 d-flex justify-content-between align-items-center bg-transparent">
+        <h5 class="mb-0 fw-bold">Dias Fechados</h5>
+        <span class="badge bg-dark text-white">{{ fechamentos|length }} dia(s)</span>
+    </div>
+    <div class="card-body p-0">
+        {% if not fechamentos %}
+        <div class="p-4 text-center text-body-secondary">
+            Nenhum fechamento encontrado para o período selecionado.
+        </div>
+        {% else %}
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0" id="tabela-historico">
+                <thead class="bg-body-tertiary">
+                    <tr>
+                        <th>Data</th>
+                        <th class="text-center">Motoboys</th>
+                        <th class="text-center">Entregas</th>
+                        <th class="text-end">Total Pago</th>
+                        <th class="text-end">Haver Gerado</th>
+                        <th class="text-end">Dinheiro (Pedidos)</th>
+                        <th>Observações</th>
+                        <th class="text-end">Ações</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for f in fechamentos %}
+                    <tr class="linha-paginada {% if loop.index > 10 %}d-none{% endif %}">
+                        <td class="fw-bold text-nowrap">
+                            {{ f.data.strftime('%d/%m/%Y') }}
+                            {% if f.turno and f.turno != 'UNICO' %}
+                                {% if f.turno == 'DIA' %}
+                                <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle ms-1">☀ Dia</span>
+                                {% else %}
+                                <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle ms-1">🌙 Noite</span>
+                                {% endif %}
+                            {% endif %}
+                        </td>
+                        <td class="text-center">{{ f.qtd_motoboys }}</td>
+                        <td class="text-center">
+                            <span class="badge bg-secondary">{{ f.total_entregas }}</span>
+                        </td>
+                        <td class="text-end fw-bold text-success">
+                            R$ {{ "%.2f"|format(f.total_pago)|replace('.', ',') }}
+                        </td>
+                        <td class="text-end fw-semibold text-warning">
+                            R$ {{ "%.2f"|format(f.total_haver)|replace('.', ',') }}
+                        </td>
+                        <td class="text-end fw-semibold text-primary">
+                            R$ {{ "%.2f"|format(f.total_dinheiro)|replace('.', ',') }}
+                        </td>
+                        <td class="small text-body-secondary">
+                            {{ (f.observacoes[:35] ~ '...') if f.observacoes and f.observacoes|length > 35 else (f.observacoes or '-') }}
+                        </td>
+                        <td class="text-end text-nowrap">
+                            <div class="d-inline-flex gap-1">
+                                <a href="/?data={{ f.data.strftime('%Y-%m-%d') }}&turno={{ f.turno }}"
+                                   class="btn btn-outline-secondary btn-sm">
+                                    Abrir
+                                </a>
+                                <a href="/fechamento/pdf?data={{ f.data.strftime('%Y-%m-%d') }}&turno={{ f.turno }}"
+                                   class="btn btn-outline-danger btn-sm">
+                                    <i class="bi bi-file-earmark-pdf me-1"></i>PDF
+                                </a>
+                            </div>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endif %}
+    </div>
+    {% if fechamentos|length > 10 %}
+    <div class="card-footer bg-transparent text-center py-2" id="rodape-paginacao">
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="btn-mostrar-mais" onclick="mostrarMaisRegistros()">
+            <i class="bi bi-chevron-down me-1"></i> Mostrar mais (+10)
+        </button>
+        <small class="text-body-secondary ms-2" id="contador-paginacao">
+            Exibindo 10 de {{ [fechamentos|length, 30]|min }} (limite de 30 por visualização)
+        </small>
+    </div>
+    {% endif %}
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+    let visiveisAtuais = 10;
+    const LIMITE_MAXIMO = 30;
+
+    function mostrarMaisRegistros() {
+        const linhas = document.querySelectorAll('.linha-paginada');
+        const totalDisponivel = Math.min(linhas.length, LIMITE_MAXIMO);
+        visiveisAtuais = Math.min(visiveisAtuais + 10, totalDisponivel);
+
+        linhas.forEach((tr, index) => {
+            if (index < visiveisAtuais) {
+                tr.classList.remove('d-none');
+            }
+        });
+
+        const contador = document.getElementById('contador-paginacao');
+        if (contador) {
+            contador.textContent = `Exibindo ${visiveisAtuais} de ${totalDisponivel} (limite de 30 por visualização)`;
+        }
+
+        if (visiveisAtuais >= totalDisponivel) {
+            const btn = document.getElementById('btn-mostrar-mais');
+            if (btn) btn.classList.add('d-none');
+        }
+    }
+</script>
 {% endblock %}
