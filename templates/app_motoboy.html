@@ -18,7 +18,7 @@
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js" defer></script>
 
     <!-- CSS próprio -->
-    <link href="{{ url_for('static', filename='style.css') }}" rel="stylesheet">
+    <link href="{{ url_for('static', filename='css/style.css') }}" rel="stylesheet">
 
     <script>
         (function () {
@@ -37,7 +37,7 @@
             <div class="d-flex flex-column">
                 <img src="{{ url_for('static', filename='images/Logopagmoto_branco.png') }}"
                      alt="PagMoto"
-                     style="height: 30px; width: auto; object-fit: contain; object-position: left;"
+                     style="height: 36px; width: auto; object-fit: contain; object-position: left;"
                      onerror="this.style.display='none'; this.nextElementSibling.classList.remove('d-none');">
                 <span class="navbar-brand fw-bold mb-0 h1 d-none">PagMoto</span>
                 <small class="text-white-50 mt-1" style="font-size: 0.78rem;">{{ loja.nome }}</small>
