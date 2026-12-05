@@ -1041,29 +1041,57 @@ class HistoricoService:
         total_pago = Decimal("0.00")
 
         for ac in acertos:
-            qtd_entregas = sum(item.quantidade for item in ac.itens_faixa) + int(ac.qtd_entregas_avulsas or 0)
-            valor_entregas = sum(
-                (Decimal(str(item.quantidade)) * Decimal(str(item.valor_unitario_snapshot)))
+            itens_faixa_detalhe = [
+                {
+                    "descricao": item.descricao_snapshot,
+                    "quantidade": int(item.quantidade or 0),
+                    "valor_unitario": Decimal(str(item.valor_unitario_snapshot or 0)),
+                    "subtotal": Decimal(str(item.quantidade or 0)) * Decimal(str(item.valor_unitario_snapshot or 0))
+                }
                 for item in ac.itens_faixa
-            ) + Decimal(str(ac.valor_entregas_avulsas or 0))
+                if int(item.quantidade or 0) > 0
+            ]
+
+            entregas_avulsas = EntregaTele.query.filter_by(
+                loja_id=motoboy.loja_id,
+                motoboy_id=motoboy.id,
+                data=ac.fechamento.data,
+                turno=ac.fechamento.turno
+            ).filter(EntregaTele.status_entrega.in_(["ATIVA", "CANCELADA_POS_SAIDA"])).order_by(EntregaTele.id.asc()).all()
+
+            entregas_detalhe = [
+                {
+                    "numero_pedido": e.numero_pedido or "Tele",
+                    "bairro": e.bairro_ou_distancia or "",
+                    "valor_taxa": Decimal(str(e.valor_taxa or 0))
+                }
+                for e in entregas_avulsas
+            ]
+
+            qtd_entregas = sum(i["quantidade"] for i in itens_faixa_detalhe) + int(ac.qtd_entregas_avulsas or 0)
+            valor_entregas = sum((i["subtotal"] for i in itens_faixa_detalhe), Decimal("0.00")) + Decimal(str(ac.valor_entregas_avulsas or 0))
             pago_1 = Decimal(str(ac.valor_pago or 0))
             pago_2 = Decimal(str(ac.valor_pago_2 or 0))
 
             extrato.append({
+                "id": ac.id,
                 "data": ac.fechamento.data,
                 "turno": ac.fechamento.turno,
                 "qtd_entregas": qtd_entregas,
                 "valor_entregas": valor_entregas,
-                "encostada": ac.encostada,
-                "extra": ac.extra or Decimal("0.00"),
-                "consumo": ac.consumo,
-                "haver_anterior": ac.haver_anterior,
-                "total_a_pagar": ac.total_a_pagar,
+                "itens_faixa": itens_faixa_detalhe,
+                "entregas_detalhe": entregas_detalhe,
+                "encostada": Decimal(str(ac.encostada or 0)),
+                "extra": Decimal(str(ac.extra or 0)),
+                "consumo": Decimal(str(ac.consumo or 0)),
+                "motoboy_reteve": Decimal(str(getattr(ac, "motoboy_reteve", 0) or 0)),
+                "haver_anterior": Decimal(str(ac.haver_anterior or 0)),
+                "total_a_pagar": Decimal(str(ac.total_a_pagar or 0)),
                 "valor_pago": pago_1,
-                "forma_pagamento": ac.forma_pagamento,
+                "forma_pagamento": ac.forma_pagamento or "Pix",
                 "valor_pago_2": pago_2,
                 "forma_pagamento_2": ac.forma_pagamento_2 or "",
-                "novo_haver": ac.novo_haver
+                "novo_haver": Decimal(str(ac.novo_haver or 0))
             })
             total_pago += pago_1 + pago_2
 
@@ -1076,6 +1104,7 @@ class HistoricoService:
             "saldo_haver_atual": saldo_haver_atual,
             "total_pago_acumulado": total_pago
         }
+
 
 
 class WebhookService:

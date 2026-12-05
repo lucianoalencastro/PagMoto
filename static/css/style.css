@@ -293,3 +293,20 @@ footer a:hover {
         -webkit-appearance: none !important;
     }
 }
+
+/* ==========================================================================
+   App do Motoboy: Card de Turno Clicável (Acordeão)
+   ========================================================================== */
+.turno-card {
+    cursor: pointer;
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.turno-card:active {
+    transform: scale(0.99);
+}
+.turno-chevron {
+    transition: transform 0.25s ease;
+}
+.turno-card[aria-expanded="true"] .turno-chevron {
+    transform: rotate(180deg);
+}

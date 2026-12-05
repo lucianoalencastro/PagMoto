@@ -90,11 +90,16 @@
                         </div>
                         <div class="d-flex align-items-center gap-1">
                             {% if mb.telefone %}
-                            <button type="button" class="btn btn-outline-success btn-sm"
-                                    onclick="event.stopPropagation(); enviarResumoWhatsApp({{ mb.id }}, '{{ mb.nome|e }}', '{{ mb.telefone|e }}', '{{ mb.token_acesso or '' }}')"
-                                    title="Enviar resumo no WhatsApp">
+                            {% set tel_limpo = mb.telefone|replace('(', '')|replace(')', '')|replace('-', '')|replace(' ', '')|replace('+', '') %}
+                            {% set tel_whats = tel_limpo if tel_limpo.startswith('55') else '55' ~ tel_limpo %}
+                            <a href="https://wa.me{{ tel_whats }}"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            class="btn btn-outline-success btn-sm"
+                            onclick="event.stopPropagation(); montarLinkWhatsApp(this, {{ mb.id }}, '{{ mb.nome|e }}', '{{ tel_whats }}', '{{ mb.token_acesso or '' }}');"
+                            title="Enviar resumo no WhatsApp">
                                 <i class="bi bi-whatsapp"></i>
-                            </button>
+                            </a>
                             {% endif %}
                             {% if not ja_salvo and loja_atual.pdv_tipo and loja_atual.pdv_tipo != 'MANUAL' %}
                             <button type="button" class="btn btn-outline-primary btn-sm"
@@ -1031,18 +1036,7 @@
         }
     }
 
-
-    function enviarResumoWhatsApp(mbId, nomeMb, telefone, tokenExtrato) {
-        let tel = String(telefone || '').replace(/\D/g, '').replace(/^0+/, '');
-        if (tel.length === 10 || tel.length === 11) {
-            tel = '55' + tel;
-        }
-        if (tel.length < 12) {
-            alert('Telefone inválido para WhatsApp. Verifique o cadastro do motoboy (ex: 51999999999).');
-            return;
-        }
-
-
+    function montarLinkWhatsApp(linkEl, mbId, nomeMb, telWhats, tokenExtrato) {
         const container = document.querySelector(`.linha-motoboy[data-motoboy-id="${mbId}"]`);
         if (!container) return;
 
@@ -1062,12 +1056,10 @@
         const totalPagar = container.querySelector('.display-total-pagar')?.innerText.trim() || 'R$ 0,00';
         const situacao = container.querySelector('.display-novo-haver')?.innerText.trim() || 'Quitado';
 
-        let texto = `*Fechamento - {{ loja_atual.nome }}*\n`;
-        texto += `Motoboy: *${nomeMb}*\n`;
-        texto += `Data: {{ data_formatada }}\n\n`;
+        let texto = `Olá ${nomeMb}! Segue o resumo do seu fechamento na {{ loja_atual.nome }} ({{ data_formatada }}):\n\n`;
 
         if (itens.length > 0) {
-            texto += `*Entregas:*\n${itens.join('\n')}\n\n`;
+            texto += `Entregas:\n${itens.join('\n')}\n\n`;
         }
         if (encostada > 0) texto += `(+) Encostada: R$ ${encostada.toFixed(2).replace('.', ',')}\n`;
         if (extra > 0) texto += `(+) Extra: R$ ${extra.toFixed(2).replace('.', ',')}\n`;
@@ -1075,17 +1067,17 @@
         if (consumo > 0) texto += `(-) Consumo: R$ ${consumo.toFixed(2).replace('.', ',')}\n`;
         if (retido > 0) texto += `(-) Retido: R$ ${retido.toFixed(2).replace('.', ',')}\n`;
 
-        texto += `\n*Total a Pagar: ${totalPagar}*\n`;
+        texto += `\nTotal a Pagar: ${totalPagar}\n`;
         texto += `Pago: R$ ${pago.toFixed(2).replace('.', ',')}\n`;
-        texto += `Situacao: *${situacao}*`;
+        texto += `Situação: ${situacao}`;
 
         if (tokenExtrato) {
-            texto += `\n\nExtrato completo:\n${window.location.origin}/extrato/${tokenExtrato}`;
+            texto += `\n\nExtrato completo: ${window.location.origin}/extrato/${tokenExtrato}`;
         }
 
-        const url = `https://wa.me{tel}?text=${encodeURIComponent(texto)}`;
-        window.open(url, '_blank');
+        linkEl.href = `https://wa.me{telWhats}?text=${encodeURIComponent(texto)}`;
     }
+
 
 </script>
 {% endblock %}
