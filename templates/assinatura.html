@@ -1,0 +1,59 @@
+{% extends "layout.html" %}
+{% block title %}Assinatura & Plano{% endblock %}
+
+{% block content %}
+<div class="container py-4" style="max-width: 720px;">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h4 class="fw-bold mb-1"><i class="bi bi-credit-card-2-front text-primary me-2"></i>Assinatura & Plano</h4>
+            <p class="text-muted small mb-0">Gerencie a licença de uso da unidade <strong>{{ loja.nome }}</strong></p>
+        </div>
+        <a href="/" class="btn btn-outline-secondary btn-sm">
+            <i class="bi bi-arrow-left me-1"></i>Voltar à Planilha
+        </a>
+    </div>
+
+    {% set status = loja.assinatura_status or 'TRIALING' %}
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-body p-4">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+                <div>
+                    <small class="text-uppercase text-muted fw-semibold d-block">Status Atual</small>
+                    {% if status == 'ACTIVE' %}
+                        <span class="badge bg-success fs-6 mt-1"><i class="bi bi-check-circle me-1"></i>Assinatura Ativa</span>
+                    {% elif status == 'TRIALING' %}
+                        <span class="badge bg-info text-dark fs-6 mt-1"><i class="bi bi-hourglass-split me-1"></i>Período de Teste (Trial)</span>
+                    {% elif status == 'PAST_DUE' %}
+                        <span class="badge bg-warning text-dark fs-6 mt-1"><i class="bi bi-exclamation-triangle me-1"></i>Pagamento Pendente</span>
+                    {% else %}
+                        <span class="badge bg-danger fs-6 mt-1"><i class="bi bi-x-circle me-1"></i>Assinatura Inativa / Cancelada</span>
+                    {% endif %}
+                </div>
+
+                {% if loja.trial_ate %}
+                <div class="text-sm-end">
+                    <small class="text-muted d-block">Validade / Trial até</small>
+                    <strong class="fs-6">{{ loja.trial_ate.strftime('%d/%m/%Y') }}</strong>
+                </div>
+                {% endif %}
+            </div>
+
+            <hr>
+
+            <h6 class="fw-bold mb-2">Recursos incluídos no Plano PagMoto:</h6>
+            <ul class="list-unstyled small text-muted mb-4">
+                <li class="mb-1"><i class="bi bi-check2 text-success me-2"></i>Fechamento ilimitado por Faixas de KM ou Tele a Tele</li>
+                <li class="mb-1"><i class="bi bi-check2 text-success me-2"></i>Turnos independentes (Dia / Noite) e controle automático de Haver/Deve</li>
+                <li class="mb-1"><i class="bi bi-check2 text-success me-2"></i>Portal PWA exclusivo para cada motoboy acompanhar entregas em tempo real</li>
+                <li class="mb-1"><i class="bi bi-check2 text-success me-2"></i>Integração via Webhook com Saipos, Anota AI, Cardápio Web e Menu Integrado</li>
+                <li><i class="bi bi-check2 text-success me-2"></i>Geração de relatórios em PDF e envio de resumo no WhatsApp</li>
+            </ul>
+
+            <div class="alert alert-light border small mb-0">
+                <i class="bi bi-headset text-primary me-1"></i>
+                Para renovar, alterar forma de pagamento ou solicitar suporte financeiro, entre em contato com o suporte comercial do <strong>PagMoto</strong>.
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

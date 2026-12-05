@@ -3,6 +3,9 @@ from decimal import Decimal
 import json
 import re
 import secrets
+import os
+import smtplib
+from email.message import EmailMessage
 from werkzeug.security import generate_password_hash, check_password_hash
 from fpdf import FPDF
 
@@ -160,6 +163,34 @@ class AuthService:
         status_txt = "ativado" if operador.ativo else "desativado"
         return {"success": True, "message": f"Acesso de {operador.nome} {status_txt}!"}
 
+    def _enviar_email_recuperacao(self, destinatario: str, nome: str, link_recuperacao: str) -> bool:
+        smtp_host = os.getenv("SMTP_HOST", "").strip()
+        smtp_user = os.getenv("SMTP_USER", "").strip()
+        smtp_pass = os.getenv("SMTP_PASS", "").strip()
+        smtp_port = int(os.getenv("SMTP_PORT", "587"))
+        remetente = os.getenv("SMTP_FROM", smtp_user).strip()
+
+        if not smtp_host or not smtp_user or not smtp_pass:
+            return False
+
+        msg = EmailMessage()
+        msg["Subject"] = "PagMoto - Redefinição de senha"
+        msg["From"] = f"PagMoto <{remetente}>"
+        msg["To"] = destinatario
+        msg.set_content(
+            f"Olá, {nome}!\n\n"
+            f"Recebemos uma solicitação para redefinir a senha da sua conta no PagMoto.\n"
+            f"Clique no link abaixo para criar uma nova senha (válido por 1 hora):\n\n"
+            f"{link_recuperacao}\n\n"
+            f"Se você não solicitou essa alteração, basta ignorar este e-mail."
+        )
+
+        with smtplib.SMTP(smtp_host, smtp_port, timeout=15) as server:
+            server.starttls()
+            server.login(smtp_user, smtp_pass)
+            server.send_message(msg)
+        return True
+
     def solicitar_recuperacao_senha(self, email: str, base_url: str = ""):
         usuario = self.repo.get_usuario_by_email(email or "")
         if not usuario:
@@ -173,13 +204,29 @@ class AuthService:
         token = secrets.token_urlsafe(32)
         expira_em = datetime.utcnow() + timedelta(hours=1)
         self.repo.definir_reset_token(usuario, token, expira_em)
-        link_debug = f"{base_url}/redefinir-senha/{token}" if base_url else None
+        link_recuperacao = f"{base_url}/redefinir-senha/{token}" if base_url else None
+
+        email_enviado = False
+        if link_recuperacao:
+            try:
+                email_enviado = self._enviar_email_recuperacao(usuario.email, usuario.nome, link_recuperacao)
+            except Exception as e:
+                print(f"[PagMoto SMTP] Falha ao enviar e-mail de recuperação: {e}")
+
+        if email_enviado:
+            return {
+                "success": True,
+                "message": "Enviamos um link de redefinição para o seu e-mail! Verifique sua caixa de entrada e spam.",
+                "token": token,
+                "link_debug": None,
+                "email": usuario.email
+            }
 
         return {
             "success": True,
-            "message": "Link de recuperação gerado com sucesso!",
+            "message": "Link de recuperação gerado! (Configure SMTP_HOST, SMTP_USER e SMTP_PASS no Render para envio automático por e-mail).",
             "token": token,
-            "link_debug": link_debug,
+            "link_debug": link_recuperacao,
             "email": usuario.email
         }
 

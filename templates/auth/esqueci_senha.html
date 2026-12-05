@@ -1,0 +1,47 @@
+{% extends "layout.html" %}
+{% block title %}Recuperar Senha{% endblock %}
+
+{% block content %}
+<div class="container py-5" style="max-width: 440px;">
+    <div class="card border-0 shadow-sm">
+        <div class="card-body p-4">
+            <div class="text-center mb-4">
+                <img src="{{ url_for('static', filename='images/Logopagmoto_preto.png') }}"
+                     alt="PagMoto"
+                     class="logo-light-only mb-2"
+                     style="height: 44px; width: auto;">
+                <img src="{{ url_for('static', filename='images/Logopagmoto_branco.png') }}"
+                     alt="PagMoto"
+                     class="logo-dark-only mb-2"
+                     style="height: 44px; width: auto;">
+                <h5 class="fw-bold mb-1">Recuperar Senha</h5>
+                <p class="text-muted small mb-0">Informe o e-mail cadastrado para receber o link de redefinição</p>
+            </div>
+
+            {% if link_gerado %}
+            <div class="alert alert-warning small">
+                <strong>Modo Teste / Sem SMTP:</strong> Use o link abaixo para redefinir sua senha agora:<br>
+                <a href="{{ link_gerado }}" class="text-break fw-semibold">{{ link_gerado }}</a>
+            </div>
+            {% endif %}
+
+            <form action="/esqueci-senha" method="POST">
+                <div class="mb-3">
+                    <label for="email" class="form-label small fw-semibold">E-mail</label>
+                    <input type="email" class="form-control" id="email" name="email" placeholder="seuemail@loja.com" required autofocus>
+                </div>
+
+                <button type="submit" class="btn btn-primary w-100 fw-semibold py-2 mb-3">
+                    Enviar Link de Recuperação
+                </button>
+
+                <div class="text-center">
+                    <a href="/login" class="small text-decoration-none">
+                        <i class="bi bi-arrow-left me-1"></i>Voltar para o Login
+                    </a>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,112 @@
+{% extends "layout.html" %}
+{% block title %}Integrações PDV & Webhooks{% endblock %}
+
+{% block content %}
+<div class="container py-4" style="max-width: 960px;">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+        <div>
+            <h4 class="fw-bold mb-1"><i class="bi bi-plug-fill text-primary me-2"></i>Integrações PDV & Webhooks</h4>
+            <p class="text-muted small mb-0">Conecte seu sistema de pedidos para importar entregas e valores automaticamente.</p>
+        </div>
+        <a href="/configuracoes" class="btn btn-outline-secondary btn-sm">
+            <i class="bi bi-arrow-left me-1"></i>Voltar para Configurações
+        </a>
+    </div>
+
+    <div class="row g-4">
+        <!-- Configuração do PDV Principal -->
+        <div class="col-lg-5">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-header bg-transparent py-3">
+                    <h6 class="fw-bold mb-0"><i class="bi bi-gear me-2"></i>Credenciais do PDV (API)</h6>
+                </div>
+                <div class="card-body">
+                    <form action="/configuracoes/integracao" method="POST">
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold">Plataforma / PDV</label>
+                            <select name="pdv_tipo" class="form-select">
+                                <option value="MANUAL" {% if loja.pdv_tipo == 'MANUAL' %}selected{% endif %}>Manual / Sem Integração</option>
+                                <option value="SAIPOS" {% if loja.pdv_tipo == 'SAIPOS' %}selected{% endif %}>Saipos</option>
+                                <option value="ANOTAAI" {% if loja.pdv_tipo == 'ANOTAAI' %}selected{% endif %}>Anota AI</option>
+                                <option value="CARDAPIOWEB" {% if loja.pdv_tipo == 'CARDAPIOWEB' %}selected{% endif %}>Cardápio Web</option>
+                                <option value="MENUINTEGRADO" {% if loja.pdv_tipo == 'MENUINTEGRADO' %}selected{% endif %}>Menu Integrado</option>
+                            </select>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold">ID da Loja no PDV</label>
+                            <input type="text" name="pdv_id_loja" class="form-control" value="{{ loja.pdv_id_loja or '' }}" placeholder="Ex: 12345">
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold">Token / Chave de API</label>
+                            <input type="password" name="pdv_token_api" class="form-control" value="{{ loja.pdv_token_api or '' }}" placeholder="Cole o token de integração">
+                            <div class="form-text small">Opcional se utilizar apenas recebimento via Webhook abaixo.</div>
+                        </div>
+
+                        <button type="submit" class="btn btn-primary w-100 fw-semibold">
+                            <i class="bi bi-check-lg me-1"></i>Salvar Integração
+                        </button>
+                    </form>
+                </div>
+            </div>
+        </div>
+
+        <!-- URLs de Webhook -->
+        <div class="col-lg-7">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-header bg-transparent py-3 d-flex justify-content-between align-items-center">
+                    <h6 class="fw-bold mb-0"><i class="bi bi-link-45deg me-2"></i>URLs de Webhook da Loja</h6>
+                    <form action="/configuracoes/integracao/novo-token" method="POST" onsubmit="return confirm('Gerar um novo token invalidará as URLs antigas. Continuar?');">
+                        <button type="submit" class="btn btn-outline-warning btn-sm">
+                            <i class="bi bi-arrow-repeat me-1"></i>Renovar Token
+                        </button>
+                    </form>
+                </div>
+                <div class="card-body">
+                    <p class="text-muted small mb-3">
+                        Copie a URL correspondente ao seu sistema e cole na configuração de Webhooks (eventos de pedido despachado/entregue):
+                    </p>
+
+                    {% set token_wh = loja.webhook_token or 'TOKEN_NAO_GERADO' %}
+                    {% set webhooks = [
+                        ('Saipos', base_url ~ '/api/webhook/saipos/' ~ token_wh),
+                        ('Anota AI', base_url ~ '/api/webhook/anotaai/' ~ token_wh),
+                        ('Cardápio Web', base_url ~ '/api/webhook/cardapioweb/' ~ token_wh),
+                        ('Menu Integrado', base_url ~ '/api/webhook/menuintegrado/' ~ token_wh),
+                        ('Webhook Genérico (JSON)', base_url ~ '/api/webhook/entregas/' ~ token_wh)
+                    ] %}
+
+                    {% for nome_pdv, url_wh in webhooks %}
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold mb-1">{{ nome_pdv }}</label>
+                        <div class="input-group input-group-sm">
+                            <input type="text" class="form-control font-monospace" value="{{ url_wh }}" readonly id="wh-{{ loop.index }}">
+                            <button class="btn btn-outline-secondary" type="button" onclick="copiarWebhook('wh-{{ loop.index }}', this)">
+                                <i class="bi bi-clipboard"></i> Copiar
+                            </button>
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    function copiarWebhook(inputId, btn) {
+        const input = document.getElementById(inputId);
+        if (!input) return;
+        navigator.clipboard.writeText(input.value).then(() => {
+            const orig = btn.innerHTML;
+            btn.innerHTML = '<i class="bi bi-check2"></i> Copiado';
+            btn.classList.replace('btn-outline-secondary', 'btn-success');
+            setTimeout(() => {
+                btn.innerHTML = orig;
+                btn.classList.replace('btn-success', 'btn-outline-secondary');
+            }, 2000);
+        });
+    }
+</script>
+{% endblock %}
