@@ -32,7 +32,7 @@
 <body class="d-flex flex-column min-vh-100">
 
     <!-- Topo estilo App (Escuro fixo igual ao original) -->
-    <nav class="navbar navbar-dark navbar-pagmoto shadow-sm sticky-top py-2" style="background-color: #0f172a !important;">
+    <nav class="navbar navbar-dark bg-dark shadow-sm sticky-top py-2" style="background-color: #212529 !important;">
         <div class="container" style="max-width: 600px;">
             <div class="d-flex flex-column">
                 <img src="{{ url_for('static', filename='images/Logopagmoto_branco.png') }}"
@@ -43,7 +43,7 @@
                 <small class="text-white-50 mt-1" style="font-size: 0.78rem;">{{ loja.nome }}</small>
             </div>
             <div class="d-flex align-items-center gap-2">
-                <button type="button" id="btn-theme-toggle" class="theme-switch-btn" onclick="alternarTemaApp()" title="Alternar tema claro/escuro">
+                <button type="button" id="btn-theme-toggle" class="theme-switch-btn" onclick="alternarTema()" title="Alternar tema claro/escuro" aria-label="Alternar tema">
                     <span class="theme-switch-track">
                         <i class="bi bi-sun-fill theme-switch-icon sun"></i>
                         <i class="bi bi-moon-stars-fill theme-switch-icon moon"></i>
@@ -281,7 +281,7 @@
     </main>
 
     <!-- Rodapé Estilo App (Escuro igual ao topo) -->
-    <footer class="text-white border-top border-secondary border-opacity-25 py-3 mt-4" style="background-color: #0f172a !important;">
+    <footer class="bg-dark text-white border-top border-secondary border-opacity-25 py-3 mt-4" style="background-color: #212529 !important;">
         <div class="container text-center" style="max-width: 600px;">
             <div class="d-flex justify-content-center align-items-center gap-2 mb-1">
                 <span class="badge bg-warning text-dark">PagMoto</span>
