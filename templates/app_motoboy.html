@@ -18,7 +18,7 @@
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js" defer></script>
 
     <!-- CSS próprio -->
-    <link href="{{ url_for('static', filename='styles.css') }}" rel="stylesheet">
+    <link href="{{ url_for('static', filename='style.css') }}" rel="stylesheet">
 
     <script>
         (function () {
@@ -32,7 +32,7 @@
 <body class="d-flex flex-column min-vh-100">
 
     <!-- Topo estilo App (Escuro fixo igual ao original) -->
-    <nav class="navbar navbar-dark navbar-pagmoto shadow-sm sticky-top py-2">
+    <nav class="navbar navbar-dark navbar-pagmoto shadow-sm sticky-top py-2" style="background-color: #0f172a !important;">
         <div class="container" style="max-width: 600px;">
             <div class="d-flex flex-column">
                 <img src="{{ url_for('static', filename='images/Logopagmoto_branco.png') }}"
@@ -251,7 +251,7 @@
                                         {% endif %}
                                         <hr class="my-1">
                                         <div class="d-flex justify-content-between py-1 fw-bold fs-6">
-                                            <span>Total a Pagar</span>
+                                            <span>Total a Receber</span>
                                             <span>R$ {{ "%.2f"|format(item.total_a_pagar)|replace('.', ',') }}</span>
                                         </div>
                                         {% set total_pago_modal = item.valor_pago + (item.valor_pago_2 or 0) %}
@@ -281,7 +281,7 @@
     </main>
 
     <!-- Rodapé Estilo App (Escuro igual ao topo) -->
-    <footer class="navbar-pagmoto text-white border-top py-3 mt-4">
+    <footer class="text-white border-top border-secondary border-opacity-25 py-3 mt-4" style="background-color: #0f172a !important;">
         <div class="container text-center" style="max-width: 600px;">
             <div class="d-flex justify-content-center align-items-center gap-2 mb-1">
                 <span class="badge bg-warning text-dark">PagMoto</span>
