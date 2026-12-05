@@ -75,12 +75,12 @@
 
     {% if loja_atual.modo_calculo == 'TELE_A_TELE' %}
         <!-- MODO TELE A TELE: CARDS INDIVIDUAIS POR MOTOBOY -->
-        <div class="row g-3 mb-3">
+        <div class="row g-3 mb-3" id="container-cards-tele">
             {% for item in linhas %}
             {% set mb = item.motoboy %}
             {% set entregas_mb = entregas_turno|selectattr('motoboy_id', 'equalto', mb.id)|list %}
             <div class="col-md-6 col-xl-4">
-                <div class="card shadow-sm h-100 linha-motoboy" data-motoboy-id="{{ mb.id }}">
+                <div class="card shadow-sm h-100 linha-motoboy" data-motoboy-id="{{ mb.id }}" onclick="revelarLinha(this)">
                     <div class="card-header py-2 d-flex justify-content-between align-items-center">
                         <div>
                             <div class="fw-bold">{{ mb.nome }}</div>
@@ -105,7 +105,7 @@
                         </div>
                     </div>
 
-                    <div class="card-body d-flex flex-column justify-content-between p-3">
+                    <div class="card-body d-flex flex-column justify-content-between p-3 dado-sensivel">
                         <!-- LANÇAR NOVA TELE RÁPIDA (QUANDO ABERTO) -->
                         {% if not ja_salvo %}
                             <div class="input-group input-group-sm mb-2 no-print">
@@ -687,23 +687,33 @@
         document.getElementById('total-geral-haver').textContent = formatarBRL(somaGeralHaver);
     }
 
-    // 2. MODO PRIVACIDADE (BLUR AO CLICAR NA LINHA)
-    function alternarPrivacidade() {
-        privacidadeAtiva = !privacidadeAtiva;
+    // 2. MODO PRIVACIDADE (BLUR AO CLICAR NA LINHA OU NO CARD + PERSISTÊNCIA)
+    function aplicarEstadoPrivacidade() {
         const tabela = document.getElementById('tabela-principal');
+        const cardsContainer = document.getElementById('container-cards-tele');
         const btn = document.getElementById('btn-privacidade');
+        if (!btn) return;
 
         if (privacidadeAtiva) {
-            tabela.classList.add('tabela-privacidade-ativa');
+            if (tabela) tabela.classList.add('tabela-privacidade-ativa');
+            if (cardsContainer) cardsContainer.classList.add('cards-privacidade-ativa');
             btn.className = 'btn btn-warning btn-sm';
             btn.innerHTML = '<i class="bi bi-eye"></i> Sair da Privacidade';
         } else {
-            tabela.classList.remove('tabela-privacidade-ativa');
+            if (tabela) tabela.classList.remove('tabela-privacidade-ativa');
+            if (cardsContainer) cardsContainer.classList.remove('cards-privacidade-ativa');
             document.querySelectorAll('.linha-motoboy').forEach(r => r.classList.remove('linha-revelada'));
             btn.className = 'btn btn-outline-secondary btn-sm';
             btn.innerHTML = '<i class="bi bi-eye-slash"></i> Modo Privacidade';
         }
     }
+
+    function alternarPrivacidade() {
+        privacidadeAtiva = !privacidadeAtiva;
+        localStorage.setItem('pagmoto_privacidade', privacidadeAtiva ? '1' : '0');
+        aplicarEstadoPrivacidade();
+    }
+
 
     function revelarLinha(tr) {
         if (!privacidadeAtiva) return;
@@ -864,6 +874,15 @@
         recalcularTudo();
     });
 
+    document.addEventListener('DOMContentLoaded', () => {
+        if (localStorage.getItem('pagmoto_privacidade') === '1') {
+            privacidadeAtiva = true;
+            aplicarEstadoPrivacidade();
+        }
+        recalcularTudo();
+    });
+
+
     // Impede que apertar ENTER em qualquer input envie/feche a planilha; apenas salva o rascunho da célula
     document.getElementById('form-fechamento')?.addEventListener('keydown', function (e) {
         if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA' && e.target.type !== 'submit') {
@@ -956,28 +975,28 @@
 
 
     function enviarResumoWhatsApp(mbId, nomeMb, telefone, tokenExtrato) {
-        const telLimpo = String(telefone || '').replace(/\D/g, '');
+        let telLimpo = String(telefone || '').replace(/\D/g, '').replace(/^0+/, '');
         if (!telLimpo) {
             alert('Este motoboy não possui telefone/WhatsApp cadastrado.');
             return;
         }
-        const telWhats = telLimpo.startsWith('55') ? telLimpo : '55' + telLimpo;
+        const telWhats = (telLimpo.length >= 12 && telLimpo.startsWith('55')) ? telLimpo : '55' + telLimpo;
 
         const container = document.querySelector(`.linha-motoboy[data-motoboy-id="${mbId}"]`);
         if (!container) return;
 
         let linhasEntregas = [];
-        // Modo Tele a Tele (lista vertical)
+
         container.querySelectorAll(`.item-tele-${mbId}`).forEach(li => {
             const texto = li.innerText.replace(/\s+/g, ' ').trim();
-            if (texto) linhasEntregas.push(`• ${texto}`);
+            if (texto) linhasEntregas.push('- ' + texto);
         });
-        // Modo Faixas de KM (caso usado na tabela)
+
         container.querySelectorAll('.campo-faixa').forEach(inp => {
             const qtd = parseInt(inp.value) || 0;
             if (qtd > 0) {
                 const val = parseFloat(inp.dataset.valorFaixa || '0');
-                linhasEntregas.push(`• ${qtd}x R$ ${val.toFixed(2).replace('.', ',')} = R$ ${(qtd * val).toFixed(2).replace('.', ',')}`);
+                linhasEntregas.push(`- ${qtd}x R$ ${val.toFixed(2).replace('.', ',')} = R$ ${(qtd * val).toFixed(2).replace('.', ',')}`);
             }
         });
 
@@ -993,8 +1012,8 @@
         const saldoFinalTxt = container.querySelector('.display-novo-haver')?.innerText.trim() || 'Quitado';
 
         let msg = `*Fechamento - {{ loja_atual.nome }}*\n`;
-        msg += `👤 *Motoboy:* ${nomeMb}\n`;
-        msg += `📅 *Data:* {{ data_formatada }}{% if loja_atual.trabalha_turnos %} ({{ 'Dia' if turno_ref == 'DIA' else 'Noite' }}){% endif %}\n\n`;
+        msg += `*Motoboy:* ${nomeMb}\n`;
+        msg += `*Data:* {{ data_formatada }}{% if loja_atual.trabalha_turnos %} ({{ 'Dia' if turno_ref == 'DIA' else 'Noite' }}){% endif %}\n\n`;
 
         if (linhasEntregas.length > 0) {
             msg += `*Entregas:*\n${linhasEntregas.join('\n')}\n\n`;
@@ -1007,14 +1026,15 @@
 
         msg += `\n*(=) Total a Pagar:* ${totalPagarTxt}\n`;
         msg += `*Pago:* R$ ${totalPago.toFixed(2).replace('.', ',')}\n`;
-        msg += `*Situação:* ${saldoFinalTxt}`;
+        msg += `*Situacao:* ${saldoFinalTxt}`;
 
         if (tokenExtrato) {
             const urlExtrato = `${window.location.origin}/extrato/${tokenExtrato}`;
-            msg += `\n\n📲 Acompanhe seu extrato completo:\n${urlExtrato}`;
+            msg += `\n\nExtrato completo:\n${urlExtrato}`;
         }
 
-        window.open(`https://wa.me{telWhats}?text=${encodeURIComponent(msg)}`, '_blank');
+        const urlWhats = `https://whatsapp.com{telWhats}&text=${encodeURIComponent(msg)}`;
+        window.open(urlWhats, '_blank', 'noopener,noreferrer');
     }
 
 </script>

@@ -223,6 +223,25 @@ footer a:hover {
     outline: 2px solid #198754;
 }
 
+.cards-privacidade-ativa .linha-motoboy .dado-sensivel {
+    filter: blur(6px);
+    user-select: none;
+    transition: filter 0.2s ease, opacity 0.2s ease;
+    opacity: 0.65;
+}
+.cards-privacidade-ativa .linha-motoboy.linha-revelada .dado-sensivel {
+    filter: none !important;
+    user-select: auto !important;
+    opacity: 1 !important;
+}
+.cards-privacidade-ativa .linha-motoboy {
+    cursor: pointer;
+}
+.cards-privacidade-ativa .linha-motoboy.linha-revelada {
+    outline: 2px solid #198754;
+}
+
+
 /* ==========================================================================
    Estilos exclusivos para impressão e geração de PDF
    ========================================================================== */

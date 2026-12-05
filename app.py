@@ -1,5 +1,5 @@
 import os
-from datetime import date
+from datetime import date, datetime, timedelta
 from flask import Flask, flash, redirect, render_template, request, session, Response, jsonify
 from sqlalchemy import text, inspect
 from models import db, Usuario, Loja
@@ -22,7 +22,8 @@ webhook_service = WebhookService()
 
 app = Flask(__name__)
 app.secret_key = os.getenv("SECRET_KEY", "chave-secreta-dev-pagmoto")
-app.config["SESSION_PERMANENT"] = False
+app.config["SESSION_PERMANENT"] = True
+app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=10)
 
 database_url = os.getenv("DATABASE_URL", "sqlite:///pagmoto.db")
 if database_url.startswith("postgres://"):
@@ -269,6 +270,7 @@ def login():
             return render_template("auth/login.html"), result["status"]
 
         session["user_id"] = result["user_id"]
+        session.permanent = True
 
         if result.get("loja_id"):
             session["loja_id"] = result["loja_id"]
