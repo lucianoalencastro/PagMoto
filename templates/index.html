@@ -91,7 +91,7 @@
                         <div class="d-flex align-items-center gap-1">
                             {% if mb.telefone %}
                             <button type="button" class="btn btn-outline-success btn-sm"
-                                    onclick="enviarResumoWhatsApp({{ mb.id }}, '{{ mb.nome|e }}', '{{ mb.telefone|e }}', '{{ mb.token_acesso or '' }}')"
+                                    onclick="event.stopPropagation(); enviarResumoWhatsApp({{ mb.id }}, '{{ mb.nome|e }}', '{{ mb.telefone|e }}', '{{ mb.token_acesso or '' }}')"
                                     title="Enviar resumo no WhatsApp">
                                 <i class="bi bi-whatsapp"></i>
                             </button>
@@ -935,6 +935,27 @@
         }
     }
 
+    function atualizarSomaTelesCard(mbId) {
+        const lista = document.getElementById(`lista-teles-${mbId}`);
+        const itens = lista ? lista.querySelectorAll(`.item-tele-${mbId}`) : [];
+        let soma = 0;
+        itens.forEach(li => {
+            soma += parseFloat(li.dataset.valor || '0') || 0;
+        });
+
+        const qtdEl = document.getElementById(`qtd-teles-mb-${mbId}`);
+        if (qtdEl) qtdEl.textContent = itens.length;
+
+        const inputSoma = document.getElementById(`input-soma-tele-${mbId}`);
+        if (inputSoma) inputSoma.value = soma.toFixed(2);
+
+        const displaySoma = document.getElementById(`display-soma-tele-${mbId}`);
+        if (displaySoma) displaySoma.textContent = `R$ ${soma.toFixed(2).replace('.', ',')}`;
+
+        recalcularTudo();
+        agendarRascunho();
+    }
+
     async function adicionarTeleCard(mbId) {
         const pedInput = document.getElementById(`novo-ped-tele-${mbId}`);
         const valInput = document.getElementById(`novo-val-tele-${mbId}`);
@@ -944,6 +965,7 @@
             return;
         }
 
+        const pedidoTxt = pedInput.value.trim();
         const resp = await fetch('/api/entregas', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -951,14 +973,43 @@
                 data: DATA_REF,
                 turno: TURNO_ATUAL,
                 motoboy_id: mbId,
-                numero_pedido: pedInput.value.trim(),
+                numero_pedido: pedidoTxt,
                 valor_taxa: valor.toFixed(2)
             })
         });
         const res = await resp.json();
         if (res.success) {
-            await enviarRascunhoServidor();
-            window.location.reload();
+            const lista = document.getElementById(`lista-teles-${mbId}`);
+            const vazio = lista.querySelector(`.vazio-tele-${mbId}`);
+            if (vazio) vazio.remove();
+
+            const li = document.createElement('li');
+            li.className = `list-group-item bg-transparent px-1 py-1 d-flex justify-content-between align-items-center item-tele-${mbId}`;
+            li.dataset.valor = valor.toFixed(2);
+            li.innerHTML = `
+                <span><span class="fw-semibold">${pedidoTxt || 'Tele'}</span></span>
+                <span class="d-flex align-items-center gap-2">
+                    <span class="fw-bold text-success">R$ ${valor.toFixed(2).replace('.', ',')}</span>
+                    <button type="button" class="btn btn-link text-danger p-0 lh-1 no-print"
+                            onclick="removerTeleCard(${res.entrega_id}, ${mbId}, this)" title="Remover tele">
+                        <i class="bi bi-x-circle"></i>
+                    </button>
+                </span>
+            `;
+            lista.appendChild(li);
+
+            pedInput.value = '';
+            valInput.value = '';
+            pedInput.focus();
+
+            // Mantém este card revelado se o Modo Privacidade estiver ativo
+            const card = document.querySelector(`.linha-motoboy[data-motoboy-id="${mbId}"]`);
+            if (card && privacidadeAtiva) {
+                document.querySelectorAll('.linha-motoboy').forEach(r => r.classList.remove('linha-revelada'));
+                card.classList.add('linha-revelada');
+            }
+
+            atualizarSomaTelesCard(mbId);
         } else {
             alert(res.message || 'Erro ao lançar tele.');
         }
@@ -968,36 +1019,38 @@
         const resp = await fetch(`/api/entregas/${entregaId}/remover`, { method: 'POST' });
         const res = await resp.json();
         if (res.success) {
-            await enviarRascunhoServidor();
-            window.location.reload();
+            const li = btn.closest('li');
+            if (li) li.remove();
+
+            const lista = document.getElementById(`lista-teles-${mbId}`);
+            if (lista && lista.querySelectorAll(`.item-tele-${mbId}`).length === 0) {
+                lista.innerHTML = `<li class="text-center text-body-secondary py-2 vazio-tele-${mbId}">Nenhuma tele lançada</li>`;
+            }
+
+            atualizarSomaTelesCard(mbId);
         }
     }
 
 
     function enviarResumoWhatsApp(mbId, nomeMb, telefone, tokenExtrato) {
-        let telLimpo = String(telefone || '').replace(/\D/g, '').replace(/^0+/, '');
-        if (!telLimpo) {
-            alert('Este motoboy não possui telefone/WhatsApp cadastrado.');
+        let tel = String(telefone || '').replace(/\D/g, '').replace(/^0+/, '');
+        if (tel.length === 10 || tel.length === 11) {
+            tel = '55' + tel;
+        }
+        if (tel.length < 12) {
+            alert('Telefone inválido para WhatsApp. Verifique o cadastro do motoboy (ex: 51999999999).');
             return;
         }
-        const telWhats = (telLimpo.length >= 12 && telLimpo.startsWith('55')) ? telLimpo : '55' + telLimpo;
+
 
         const container = document.querySelector(`.linha-motoboy[data-motoboy-id="${mbId}"]`);
         if (!container) return;
 
-        let linhasEntregas = [];
-
+        let itens = [];
         container.querySelectorAll(`.item-tele-${mbId}`).forEach(li => {
-            const texto = li.innerText.replace(/\s+/g, ' ').trim();
-            if (texto) linhasEntregas.push('- ' + texto);
-        });
-
-        container.querySelectorAll('.campo-faixa').forEach(inp => {
-            const qtd = parseInt(inp.value) || 0;
-            if (qtd > 0) {
-                const val = parseFloat(inp.dataset.valorFaixa || '0');
-                linhasEntregas.push(`- ${qtd}x R$ ${val.toFixed(2).replace('.', ',')} = R$ ${(qtd * val).toFixed(2).replace('.', ',')}`);
-            }
+            const ped = li.querySelector('span:first-child')?.innerText.trim() || 'Tele';
+            const val = li.querySelector('.text-success')?.innerText.trim() || '';
+            itens.push(`- ${ped}: ${val}`);
         });
 
         const encostada = parseNum(container.querySelector('.campo-encostada')?.value);
@@ -1005,36 +1058,33 @@
         const consumo = parseNum(container.querySelector('.campo-consumo')?.value);
         const haverAnt = parseNum(container.querySelector('.campo-haver-ant')?.value);
         const retido = parseNum(container.querySelector('.input-retido')?.value);
-        const pago1 = parseNum(container.querySelector('.campo-pago-1')?.value);
-        const pago2 = parseNum(container.querySelector('.campo-pago-2')?.value);
-        const totalPago = pago1 + pago2;
-        const totalPagarTxt = container.querySelector('.display-total-pagar')?.innerText.trim() || 'R$ 0,00';
-        const saldoFinalTxt = container.querySelector('.display-novo-haver')?.innerText.trim() || 'Quitado';
+        const pago = parseNum(container.querySelector('.campo-pago-1')?.value) + parseNum(container.querySelector('.campo-pago-2')?.value);
+        const totalPagar = container.querySelector('.display-total-pagar')?.innerText.trim() || 'R$ 0,00';
+        const situacao = container.querySelector('.display-novo-haver')?.innerText.trim() || 'Quitado';
 
-        let msg = `*Fechamento - {{ loja_atual.nome }}*\n`;
-        msg += `*Motoboy:* ${nomeMb}\n`;
-        msg += `*Data:* {{ data_formatada }}{% if loja_atual.trabalha_turnos %} ({{ 'Dia' if turno_ref == 'DIA' else 'Noite' }}){% endif %}\n\n`;
+        let texto = `*Fechamento - {{ loja_atual.nome }}*\n`;
+        texto += `Motoboy: *${nomeMb}*\n`;
+        texto += `Data: {{ data_formatada }}\n\n`;
 
-        if (linhasEntregas.length > 0) {
-            msg += `*Entregas:*\n${linhasEntregas.join('\n')}\n\n`;
+        if (itens.length > 0) {
+            texto += `*Entregas:*\n${itens.join('\n')}\n\n`;
         }
-        if (encostada > 0) msg += `(+) Encostada: R$ ${encostada.toFixed(2).replace('.', ',')}\n`;
-        if (extra > 0) msg += `(+) Extra: R$ ${extra.toFixed(2).replace('.', ',')}\n`;
-        if (Math.abs(haverAnt) > 0.009) msg += `(${haverAnt > 0 ? '+' : '-'}) Saldo Anterior: R$ ${Math.abs(haverAnt).toFixed(2).replace('.', ',')}\n`;
-        if (consumo > 0) msg += `(-) Consumo/Vale: R$ ${consumo.toFixed(2).replace('.', ',')}\n`;
-        if (retido > 0) msg += `(-) Dinheiro Retido: R$ ${retido.toFixed(2).replace('.', ',')}\n`;
+        if (encostada > 0) texto += `(+) Encostada: R$ ${encostada.toFixed(2).replace('.', ',')}\n`;
+        if (extra > 0) texto += `(+) Extra: R$ ${extra.toFixed(2).replace('.', ',')}\n`;
+        if (Math.abs(haverAnt) > 0.009) texto += `(${haverAnt > 0 ? '+' : '-'}) Saldo Anterior: R$ ${Math.abs(haverAnt).toFixed(2).replace('.', ',')}\n`;
+        if (consumo > 0) texto += `(-) Consumo: R$ ${consumo.toFixed(2).replace('.', ',')}\n`;
+        if (retido > 0) texto += `(-) Retido: R$ ${retido.toFixed(2).replace('.', ',')}\n`;
 
-        msg += `\n*(=) Total a Pagar:* ${totalPagarTxt}\n`;
-        msg += `*Pago:* R$ ${totalPago.toFixed(2).replace('.', ',')}\n`;
-        msg += `*Situacao:* ${saldoFinalTxt}`;
+        texto += `\n*Total a Pagar: ${totalPagar}*\n`;
+        texto += `Pago: R$ ${pago.toFixed(2).replace('.', ',')}\n`;
+        texto += `Situacao: *${situacao}*`;
 
         if (tokenExtrato) {
-            const urlExtrato = `${window.location.origin}/extrato/${tokenExtrato}`;
-            msg += `\n\nExtrato completo:\n${urlExtrato}`;
+            texto += `\n\nExtrato completo:\n${window.location.origin}/extrato/${tokenExtrato}`;
         }
 
-        const urlWhats = `https://whatsapp.com{telWhats}&text=${encodeURIComponent(msg)}`;
-        window.open(urlWhats, '_blank', 'noopener,noreferrer');
+        const url = `https://wa.me{tel}?text=${encodeURIComponent(texto)}`;
+        window.open(url, '_blank');
     }
 
 </script>

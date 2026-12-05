@@ -660,9 +660,9 @@ class FechamentoService:
         pdf.cell(0, 6, f"Data: {dados['data_formatada']}{turno_label} | Modo: {dados['modo_calculo']}", ln=True)
         pdf.ln(3)
 
-        larg_nome = 34
+        larg_nome = 30
         larg_faixa = min(15, int(68 / max(len(faixas), 1))) if faixas else 0
-        larg_avulsa = 20 if not faixas else 0
+        larg_avulsa = 26 if not faixas else 0
         larg_enc = 16
         larg_ext = 15
         larg_cons = 16
@@ -723,7 +723,10 @@ class FechamentoService:
                 for f in faixas:
                     pdf.cell(larg_faixa, 6, str(qtds.get(f.id, 0)), border=1, align="C")
             else:
-                pdf.cell(larg_avulsa, 6, f"{item.get('qtd_entregas_avulsas', 0)}x ({item.get('valor_entregas_avulsas', 0):.2f})", border=1, align="R")
+                qtd_t = item.get('qtd_entregas_avulsas', 0)
+                val_t = item.get('valor_entregas_avulsas', 0)
+                label_t = "tele" if qtd_t == 1 else "teles"
+                pdf.cell(larg_avulsa, 6, f"{qtd_t} {label_t} (R$ {val_t:.2f})", border=1, align="R")
 
             pdf.cell(larg_enc, 6, f"{item['encostada']:.2f}", border=1, align="R")
             pdf.cell(larg_ext, 6, f"{item.get('extra', 0):.2f}", border=1, align="R")
