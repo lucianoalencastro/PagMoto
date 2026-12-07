@@ -4,8 +4,7 @@ import json
 import re
 import secrets
 import os
-import smtplib
-from email.message import EmailMessage
+import urllib.request
 from werkzeug.security import generate_password_hash, check_password_hash
 from fpdf import FPDF
 
@@ -164,32 +163,64 @@ class AuthService:
         return {"success": True, "message": f"Acesso de {operador.nome} {status_txt}!"}
 
     def _enviar_email_recuperacao(self, destinatario: str, nome: str, link_recuperacao: str) -> bool:
-        smtp_host = os.getenv("SMTP_HOST", "").strip()
-        smtp_user = os.getenv("SMTP_USER", "").strip()
-        smtp_pass = os.getenv("SMTP_PASS", "").strip()
-        smtp_port = int(os.getenv("SMTP_PORT", "587"))
-        remetente = os.getenv("SMTP_FROM", smtp_user).strip()
+        brevo_key = os.getenv("BREVO_API_KEY", "").strip()
+        remetente = os.getenv("SMTP_USER", "suporte.pagmoto@gmail.com").strip()
 
-        if not smtp_host or not smtp_user or not smtp_pass:
+        if not brevo_key:
             return False
 
-        msg = EmailMessage()
-        msg["Subject"] = "PagMoto - Redefinição de senha"
-        msg["From"] = f"PagMoto <{remetente}>"
-        msg["To"] = destinatario
-        msg.set_content(
-            f"Olá, {nome}!\n\n"
-            f"Recebemos uma solicitação para redefinir a senha da sua conta no PagMoto.\n"
-            f"Clique no link abaixo para criar uma nova senha (válido por 1 hora):\n\n"
-            f"{link_recuperacao}\n\n"
-            f"Se você não solicitou essa alteração, basta ignorar este e-mail."
-        )
+        # Extrai a URL base (ex: https://onrender.com) para carregar a logo oficial
+        base_url = link_recuperacao.split("/redefinir-senha/")[0] if "/redefinir-senha/" in link_recuperacao else "https://onrender.com"
+        logo_url = f"{base_url}/static/images/Logopagmoto_branco.png"
 
-        with smtplib.SMTP(smtp_host, smtp_port, timeout=15) as server:
-            server.starttls()
-            server.login(smtp_user, smtp_pass)
-            server.send_message(msg)
-        return True
+        html_corpo = f"""
+        <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; background-color: #f8f9fa; padding: 24px; border-radius: 12px;">
+            <div style="background-color: #212529; padding: 22px; text-align: center; border-radius: 8px 8px 0 0;">
+                <img src="{logo_url}" alt="PagMoto" style="height: 36px; width: auto; display: inline-block;">
+            </div>
+            <div style="background-color: #ffffff; padding: 28px; border-radius: 0 0 8px 8px; border: 1px solid #e9ecef;">
+                <h3 style="color: #212529; margin-top: 0;">Redefinição de senha</h3>
+                <p style="color: #495057; font-size: 15px; line-height: 1.5;">
+                    Olá, <strong>{nome}</strong>!
+                </p>
+                <p style="color: #495057; font-size: 15px; line-height: 1.5;">
+                    Recebemos uma solicitação para criar uma nova senha na sua conta do <strong>PagMoto</strong>. Clique no botão abaixo para continuar:
+                </p>
+                <div style="text-align: center; margin: 28px 0;">
+                    <a href="{link_recuperacao}" style="background-color: #0d6efd; color: #ffffff; text-decoration: none; padding: 12px 28px; border-radius: 6px; font-weight: bold; font-size: 15px; display: inline-block;">
+                        Criar Nova Senha
+                    </a>
+                </div>
+                <p style="color: #6c757d; font-size: 13px; line-height: 1.4;">
+                    Este link é válido por <strong>1 hora</strong>. Se você não pediu essa alteração, pode ignorar este e-mail com segurança.
+                </p>
+                <hr style="border: none; border-top: 1px solid #e9ecef; margin: 20px 0;">
+                <p style="color: #adb5bd; font-size: 12px; margin: 0; text-align: center;">
+                    PagMoto • Gestão e Pagamento de Motoboys
+                </p>
+            </div>
+        </div>
+        """
+
+        payload = json.dumps({
+            "sender": {"name": "PagMoto", "email": remetente},
+            "to": [{"email": destinatario, "name": nome}],
+            "subject": "PagMoto - Redefinição de senha",
+            "htmlContent": html_corpo
+        }).encode("utf-8")
+
+        req = urllib.request.Request(
+            "https://brevo.com",
+            data=payload,
+            headers={
+                "accept": "application/json",
+                "api-key": brevo_key,
+                "content-type": "application/json"
+            },
+            method="POST"
+        )
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            return resp.status in (200, 201, 202)
 
     def solicitar_recuperacao_senha(self, email: str, base_url: str = ""):
         usuario = self.repo.get_usuario_by_email(email or "")
