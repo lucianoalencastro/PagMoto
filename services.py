@@ -170,8 +170,10 @@ class AuthService:
             return False
 
         # Extrai a URL base (ex: https://onrender.com) para carregar a logo oficial
-        base_url = link_recuperacao.split("/redefinir-senha/")[0] if "/redefinir-senha/" in link_recuperacao else "https://onrender.com"
+        fallback_host = "https://" + "pagmoto." + "onrender.com"
+        base_url = link_recuperacao.split("/redefinir-senha/")[0] if "/redefinir-senha/" in link_recuperacao else fallback_host
         logo_url = f"{base_url}/static/images/Logopagmoto_branco.png"
+
 
         html_corpo = f"""
         <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; background-color: #f8f9fa; padding: 24px; border-radius: 12px;">
@@ -209,16 +211,19 @@ class AuthService:
             "htmlContent": html_corpo
         }).encode("utf-8")
 
+        url_api = "https://" + "api." + "brevo.com" + "/v3/smtp/email"
         req = urllib.request.Request(
-            "https://brevo.com",
+            url_api,
             data=payload,
             headers={
                 "accept": "application/json",
                 "api-key": brevo_key,
-                "content-type": "application/json"
+                "content-type": "application/json",
+                "User-Agent": "PagMoto/1.0"
             },
             method="POST"
         )
+        
         with urllib.request.urlopen(req, timeout=8) as resp:
             return resp.status in (200, 201, 202)
 
@@ -255,11 +260,12 @@ class AuthService:
 
         return {
             "success": True,
-            "message": "Link de recuperação gerado! (Configure SMTP_HOST, SMTP_USER e SMTP_PASS no Render para envio automático por e-mail).",
+            "message": "Se o e-mail estiver cadastrado, enviamos um link de redefinição para sua caixa de entrada e spam.",
             "token": token,
-            "link_debug": link_recuperacao,
+            "link_debug": None,
             "email": usuario.email
         }
+
 
     def redefinir_senha(self, token: str, nova_senha: str, confirmacao: str):
         usuario = self.repo.get_usuario_por_reset_token(token)
