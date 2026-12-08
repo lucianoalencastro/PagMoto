@@ -62,13 +62,36 @@ def executar_migracoes_automaticas():
 
         if "lojas" in tabelas:
             colunas_lojas = [c["name"] for c in inspector.get_columns("lojas")]
+            if "cnpj" not in colunas_lojas:
+                conn.execute(text("ALTER TABLE lojas ADD COLUMN cnpj VARCHAR(20)"))
             if "reter_dinheiro_automatico" not in colunas_lojas:
                 conn.execute(text("ALTER TABLE lojas ADD COLUMN reter_dinheiro_automatico BOOLEAN NOT NULL DEFAULT FALSE"))
+            if "modo_calculo" not in colunas_lojas:
+                conn.execute(text("ALTER TABLE lojas ADD COLUMN modo_calculo VARCHAR(20) NOT NULL DEFAULT 'FAIXAS'"))
+            if "trabalha_turnos" not in colunas_lojas:
+                conn.execute(text("ALTER TABLE lojas ADD COLUMN trabalha_turnos BOOLEAN NOT NULL DEFAULT TRUE"))
+            if "api_token_webhook" not in colunas_lojas:
+                conn.execute(text("ALTER TABLE lojas ADD COLUMN api_token_webhook VARCHAR(64)"))
+            if "pdv_tipo" not in colunas_lojas:
+                conn.execute(text("ALTER TABLE lojas ADD COLUMN pdv_tipo VARCHAR(30) NOT NULL DEFAULT 'MANUAL'"))
+            if "pdv_id_loja" not in colunas_lojas:
+                conn.execute(text("ALTER TABLE lojas ADD COLUMN pdv_id_loja VARCHAR(80)"))
+            if "pdv_token_api" not in colunas_lojas:
+                conn.execute(text("ALTER TABLE lojas ADD COLUMN pdv_token_api VARCHAR(255)"))
+
+        if "motoboys" in tabelas:
+            colunas_mb = [c["name"] for c in inspector.get_columns("motoboys")]
+            if "codigo_externo_pdv" not in colunas_mb:
+                conn.execute(text("ALTER TABLE motoboys ADD COLUMN codigo_externo_pdv VARCHAR(80)"))
 
         if "acertos_motoboys" in tabelas:
             colunas_acertos = [c["name"] for c in inspector.get_columns("acertos_motoboys")]
             if "motoboy_reteve" not in colunas_acertos:
                 conn.execute(text("ALTER TABLE acertos_motoboys ADD COLUMN motoboy_reteve NUMERIC(10, 2) DEFAULT 0.00"))
+            if "qtd_entregas_avulsas" not in colunas_acertos:
+                conn.execute(text("ALTER TABLE acertos_motoboys ADD COLUMN qtd_entregas_avulsas INTEGER DEFAULT 0"))
+            if "valor_entregas_avulsas" not in colunas_acertos:
+                conn.execute(text("ALTER TABLE acertos_motoboys ADD COLUMN valor_entregas_avulsas NUMERIC(10, 2) DEFAULT 0.00"))
 
         if "recebimentos_dinheiro" in tabelas:
             colunas_rec = [c["name"] for c in inspector.get_columns("recebimentos_dinheiro")]
@@ -84,6 +107,14 @@ def executar_migracoes_automaticas():
 with app.app_context():
     db.create_all()
     executar_migracoes_automaticas()
+    import secrets
+    lojas_sem_token = Loja.query.filter(
+        (Loja.api_token_webhook.is_(None)) | (Loja.api_token_webhook == "")
+    ).all()
+    if lojas_sem_token:
+        for loja_item in lojas_sem_token:
+            loja_item.api_token_webhook = secrets.token_urlsafe(24)
+        db.session.commit()
 
 
 @app.after_request

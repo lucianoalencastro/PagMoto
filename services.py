@@ -178,7 +178,7 @@ class AuthService:
         html_corpo = f"""
         <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; background-color: #f8f9fa; padding: 24px; border-radius: 12px;">
             <div style="background-color: #212529; padding: 22px; text-align: center; border-radius: 8px 8px 0 0;">
-                <img src="{logo_url}" alt="PagMoto" style="height: 36px; width: auto; display: inline-block;">
+                <img src="{logo_url}" alt="PagMoto" height="54" style="height: 54px; max-width: 220px; width: auto; display: inline-block; border: 0;">
             </div>
             <div style="background-color: #ffffff; padding: 28px; border-radius: 0 0 8px 8px; border: 1px solid #e9ecef;">
                 <h3 style="color: #212529; margin-top: 0;">Redefinição de senha</h3>
@@ -924,6 +924,9 @@ class ConfiguracaoService:
 
     def carregar_dados_integracao(self, loja_id: int, base_url: str):
         loja = self.repo.get_loja(loja_id)
+        if loja and not getattr(loja, "api_token_webhook", None):
+            loja.api_token_webhook = secrets.token_urlsafe(24)
+            db.session.commit()
         webhook_repo = WebhookRepository()
         logs = webhook_repo.listar_logs_loja(loja_id, limite=25)
         return {
