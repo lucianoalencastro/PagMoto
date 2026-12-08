@@ -20,7 +20,7 @@
             <small class="text-body-secondary">
                 Relatório de Fechamento de Entregadores • Data: <strong>{{ data_formatada }}</strong>
                 {% if loja_atual.trabalha_turnos %}
-                    • Turno: <strong>{{ 'Dia' if turno_ref == 'DIA' else 'Noite' }}</strong>
+                    • Turno: <strong>{{ 'Dia' if turno_ref == 'DIA' else ('Madrugada' if turno_ref == 'MADRUGADA' else 'Noite') }}</strong>
                 {% endif %}
             </small>
         </div>
@@ -44,6 +44,9 @@
                     <select name="turno" class="form-select form-select-sm" style="width: auto;" onchange="this.form.submit()">
                         <option value="DIA" {% if turno_ref == 'DIA' or not turno_ref %}selected{% endif %}>☀️ Turno Dia</option>
                         <option value="NOITE" {% if turno_ref == 'NOITE' %}selected{% endif %}>🌙 Turno Noite</option>
+                        {% if loja_atual.trabalha_madrugada %}
+                            <option value="MADRUGADA" {% if turno_ref == 'MADRUGADA' %}selected{% endif %}>🌌 Turno Madrugada</option>
+                        {% endif %}
                     </select>
                 {% else %}
                     <input type="hidden" name="turno" value="{{ turno_ref or 'UNICO' }}">

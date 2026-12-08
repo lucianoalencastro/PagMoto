@@ -71,6 +71,14 @@
                             </div>
                         </div>
 
+                        <div class="form-check form-switch mb-3 ps-4" id="box-turno-madrugada" style="{{ '' if loja.trabalha_turnos else 'display:none;' }}">
+                            <input class="form-check-input" type="checkbox" role="switch" id="trabalha_madrugada" name="trabalha_madrugada" {% if loja.trabalha_madrugada %}checked{% endif %}>
+                            <label class="form-check-label fw-semibold" for="trabalha_madrugada">
+                                Trabalhar com Turno Madrugada
+                            </label>
+                            <div class="form-text">Adiciona um 3º turno (Madrugada) após o Turno Noite.</div>
+                        </div>
+
                         <div class="form-check form-switch mb-4">
                             <input class="form-check-input" type="checkbox" role="switch" id="switchRetido"
                                    name="reter_dinheiro_automatico" {% if loja.reter_dinheiro_automatico %}checked{% endif %}>

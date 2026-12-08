@@ -30,6 +30,13 @@ from repositories import (
     WebhookRepository
 )
 from helpers import parse_decimal, parse_int
+from zoneinfo import ZoneInfo
+
+FUSO_BRASIL = ZoneInfo("America/Sao_Paulo")
+
+
+def agora_brasil() -> datetime:
+    return datetime.now(FUSO_BRASIL)
 
 
 class AuthService:
@@ -317,7 +324,7 @@ class FechamentoService:
         if not loja or not loja.trabalha_turnos:
             return "UNICO"
         t = (turno_str or "").strip().upper()
-        if t in ("DIA", "NOITE"):
+        if t in ("DIA", "NOITE", "MADRUGADA"):
             return t
         return "DIA" if datetime.now().hour < 18 else "NOITE"
 
@@ -336,6 +343,10 @@ class FechamentoService:
         faixas = self.repo.get_faixas_ativas(loja_id)
         motoboys = self.repo.get_motoboys_ativos(loja_id)
         fechamento = self.repo.get_fechamento_por_data_e_turno(loja_id, data_ref, turno_ref)
+        if not fechamento:
+            loja.data_turno_ativo = data_ref
+            loja.turno_ativo = turno_ref
+            db.session.commit()
 
         entregas_turno = self.repo.listar_entregas_dia_turno(loja_id, data_ref, turno_ref)
         resumo_entregas_mb = {}
@@ -943,6 +954,7 @@ class ConfiguracaoService:
         cnpj: str = None,
         modo_calculo: str = None,
         trabalha_turnos: bool = None,
+        trabalha_madrugada: bool = None,
         reter_dinheiro_automatico: bool = None
     ):
         loja = self.repo.get_loja(loja_id)
@@ -957,6 +969,8 @@ class ConfiguracaoService:
 
         if cnpj is not None:
             loja.cnpj = cnpj.strip() or None
+        if trabalha_madrugada is not None:
+            loja.trabalha_madrugada = bool(trabalha_madrugada)
         if reter_dinheiro_automatico is not None:
             loja.reter_dinheiro_automatico = bool(reter_dinheiro_automatico)
 
@@ -1330,8 +1344,12 @@ class WebhookService:
             )
             return {"ok": True, "status": "ja_processado"}, 200
 
-        data_hoje = date.today()
-        turno_atual = self._turno_atual(loja)
+        if getattr(loja, "data_turno_ativo", None) and getattr(loja, "turno_ativo", None):
+            data_hoje = loja.data_turno_ativo
+            turno_atual = loja.turno_ativo if getattr(loja, "trabalha_turnos", True) else "UNICO"
+        else:
+            data_hoje = agora_brasil().date()
+            turno_atual = "DIA" if getattr(loja, "trabalha_turnos", True) else "UNICO"
 
         nova_entrega = EntregaTele(
             loja_id=loja.id,

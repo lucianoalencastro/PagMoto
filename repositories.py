@@ -167,16 +167,25 @@ class FechamentoRepository:
     def get_ultimo_haver_motoboy(self, motoboy_id: int, data_ref: date, turno_atual: str = 'UNICO'):
         """
         Busca o saldo haver mais recente anterior ao fechamento atual,
-        respeitando a ordem cronológica: DIA -> NOITE -> próximo dia.
+        respeitando a ordem cronológica: DIA -> NOITE -> MADRUGADA -> próximo dia.
         (> 0 = Loja Deve Ant. | < 0 = Motoboy Deve Ant.)
         """
+        from sqlalchemy import case
+
         query = (
             AcertoMotoboy.query
             .join(FechamentoDiario)
             .filter(AcertoMotoboy.motoboy_id == motoboy_id)
         )
 
-        if turno_atual == 'NOITE':
+        if turno_atual == 'MADRUGADA':
+            query = query.filter(
+                or_(
+                    FechamentoDiario.data < data_ref,
+                    and_(FechamentoDiario.data == data_ref, FechamentoDiario.turno.in_(['DIA', 'NOITE']))
+                )
+            )
+        elif turno_atual == 'NOITE':
             query = query.filter(
                 or_(
                     FechamentoDiario.data < data_ref,
@@ -186,9 +195,16 @@ class FechamentoRepository:
         else:
             query = query.filter(FechamentoDiario.data < data_ref)
 
+        ordem_turno = case(
+            (FechamentoDiario.turno == 'MADRUGADA', 3),
+            (FechamentoDiario.turno == 'NOITE', 2),
+            (FechamentoDiario.turno == 'DIA', 1),
+            else_=0
+        )
+
         ultimo_acerto = (
             query
-            .order_by(FechamentoDiario.data.desc(), FechamentoDiario.id.desc())
+            .order_by(FechamentoDiario.data.desc(), ordem_turno.desc(), FechamentoDiario.id.desc())
             .first()
         )
         return float(ultimo_acerto.novo_haver) if ultimo_acerto else 0.00

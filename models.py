@@ -39,6 +39,10 @@ class Loja(db.Model):
     # Configurações operacionais (Faixas vs Tele a Tele e Turnos)
     modo_calculo = db.Column(db.String(20), nullable=False, default='FAIXAS')  # 'FAIXAS' ou 'TELE_A_TELE'
     trabalha_turnos = db.Column(db.Boolean, nullable=False, default=True)      # True = Dia/Noite | False = Turno Único
+    trabalha_madrugada = db.Column(db.Boolean, nullable=False, default=False)
+    data_turno_ativo = db.Column(db.Date, nullable=True)
+    turno_ativo = db.Column(db.String(20), nullable=True)
+
     reter_dinheiro_automatico = db.Column(db.Boolean, nullable=False, default=False)  # True = Pedidos em dinheiro já abatem no motoboy
 
     # Integração PDV e Webhooks (Saipos, Anota AI, Cardápio Web, etc.)

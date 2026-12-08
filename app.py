@@ -78,6 +78,13 @@ def executar_migracoes_automaticas():
                 conn.execute(text("ALTER TABLE lojas ADD COLUMN pdv_id_loja VARCHAR(80)"))
             if "pdv_token_api" not in colunas_lojas:
                 conn.execute(text("ALTER TABLE lojas ADD COLUMN pdv_token_api VARCHAR(255)"))
+            if "trabalha_madrugada" not in colunas_lojas:
+                conn.execute(text("ALTER TABLE lojas ADD COLUMN trabalha_madrugada BOOLEAN NOT NULL DEFAULT FALSE"))
+            if "data_turno_ativo" not in colunas_lojas:
+                conn.execute(text("ALTER TABLE lojas ADD COLUMN data_turno_ativo DATE"))
+            if "turno_ativo" not in colunas_lojas:
+                conn.execute(text("ALTER TABLE lojas ADD COLUMN turno_ativo VARCHAR(20)"))
+
 
         if "motoboys" in tabelas:
             colunas_mb = [c["name"] for c in inspector.get_columns("motoboys")]
@@ -517,7 +524,8 @@ def configuracoes():
 @loja_required
 def atualizar_loja():
     trabalha_turnos = request.form.get("trabalha_turnos") == "on"
-    reter_dinheiro_automatico = request.form.get("reter_dinheiro_automatico") == "on"
+    trabalha_madrugada = trabalha_turnos and (request.form.get("trabalha_madrugada") == "on")
+    reter_dinheiro = request.form.get("reter_dinheiro_automatico") == "on"
     res = config_service.salvar_dados_loja(
         loja_id=session["loja_id"],
         nome=request.form.get("nome"),
@@ -525,7 +533,8 @@ def atualizar_loja():
         encostada_str=request.form.get("valor_encostada_padrao"),
         modo_calculo=request.form.get("modo_calculo", "FAIXAS"),
         trabalha_turnos=trabalha_turnos,
-        reter_dinheiro_automatico=reter_dinheiro_automatico
+        trabalha_madrugada=trabalha_madrugada,
+        reter_dinheiro_automatico=reter_dinheiro
     )
     flash(res["message"], "success" if res["success"] else "danger")
     return redirect("/configuracoes")
