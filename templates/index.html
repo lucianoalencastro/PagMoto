@@ -300,12 +300,10 @@
                             <td class="text-start fw-semibold col-motoboy">
                                 <div>{{ item.motoboy.nome }}</div>
                                 {% if loja_atual.pdv_tipo and loja_atual.pdv_tipo != 'MANUAL' %}
-                                    <div>
-                                        <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle mt-1"
-                                            id="badge-pdv-mb-{{ item.motoboy.id }}"
-                                            style="{{ '' if (item.qtd_entregas_avulsas or 0) > 0 else 'display:none;' }}">
-                                            <i class="bi bi-bicycle"></i> PDV: <span class="qtd-pdv-num">{{ item.qtd_entregas_avulsas or 0 }}</span> tele(s)
-                                        </span>
+                                    <div id="badge-pdv-mb-{{ item.motoboy.id }}"
+                                        class="text-info-emphasis lh-1 mt-1"
+                                        style="font-size: 0.7rem; {{ '' if (item.qtd_entregas_avulsas or 0) > 0 else 'display:none;' }}">
+                                        <i class="bi bi-bicycle"></i> PDV: <span class="qtd-pdv-num fw-semibold">{{ item.qtd_entregas_avulsas or 0 }}</span> tele(s)
                                     </div>
                                 {% endif %}
                             </td>
