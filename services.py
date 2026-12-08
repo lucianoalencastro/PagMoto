@@ -688,14 +688,16 @@ class FechamentoService:
                         valor_unitario_snapshot=valor_unit,
                         quantidade=qtd
                     ))
-
-            info_avulsas = entregas_por_mb.get(mb.id, {"qtd": 0, "valor": Decimal("0.00")})
-            if loja.modo_calculo == "TELE_A_TELE" and info_avulsas["qtd"] == 0:
-                qtd_avulsas = int(form_data.get(f"qtd_tele_{mb.id}") or 0)
-                val_avulsas = self._to_decimal(form_data.get(f"valor_tele_{mb.id}"))
+                qtd_avulsas = 0
+                val_avulsas = Decimal("0.00")
             else:
-                qtd_avulsas = info_avulsas["qtd"]
-                val_avulsas = info_avulsas["valor"]
+                info_avulsas = entregas_por_mb.get(mb.id, {"qtd": 0, "valor": Decimal("0.00")})
+                if info_avulsas["qtd"] == 0:
+                    qtd_avulsas = int(form_data.get(f"qtd_tele_{mb.id}") or 0)
+                    val_avulsas = self._to_decimal(form_data.get(f"valor_tele_{mb.id}"))
+                else:
+                    qtd_avulsas = info_avulsas["qtd"]
+                    val_avulsas = info_avulsas["valor"]
 
             total_entregas = total_faixas + val_avulsas
             total_a_pagar = total_entregas + encostada + extra + haver_anterior - consumo - motoboy_reteve
@@ -797,7 +799,8 @@ class FechamentoService:
             mb = item["motoboy"]
             qtds = item["qtds"]
             total_faixas = sum(float(f.valor) * qtds.get(f.id, 0) for f in faixas)
-            total_entregas = total_faixas + item.get("valor_entregas_avulsas", 0.0)
+            val_avulsa_pdf = 0.0 if faixas else item.get("valor_entregas_avulsas", 0.0)
+            total_entregas = total_faixas + val_avulsa_pdf
             reteve = item.get("motoboy_reteve", 0.0)
             total_pagar = total_entregas + item["encostada"] + item.get("extra", 0.0) + item["haver_anterior"] - item["consumo"] - reteve
             pago_total = item["valor_pago"] + item.get("valor_pago_2", 0.0)
