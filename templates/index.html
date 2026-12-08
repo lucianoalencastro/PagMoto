@@ -250,9 +250,16 @@
             <div class="card-header py-2 d-flex justify-content-between align-items-center">
                 <span class="fw-bold">Fechamento Diário</span>
                 {% if loja_atual.pdv_tipo and loja_atual.pdv_tipo != 'MANUAL' %}
-                <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle">
-                    <i class="bi bi-plug-fill"></i> PDV: {{ loja_atual.pdv_tipo }}
-                </span>
+                    <div class="d-flex align-items-center gap-2 no-print">
+                        <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle">
+                            <i class="bi bi-plug-fill"></i> PDV: {{ loja_atual.pdv_tipo }}
+                        </span>
+                        {% if not ja_salvo %}
+                            <button type="button" class="btn btn-sm btn-outline-info py-0 px-2 fw-semibold" onclick="sincronizarMotoboyPDV(null, this)" title="Sincronizar todos os motoboys e pedidos com o PDV">
+                                <i class="bi bi-arrow-repeat"></i> Sincronizar Todos
+                            </button>
+                        {% endif %}
+                    </div>
                 {% endif %}
             </div>
 
@@ -477,7 +484,7 @@
                             </thead>
                             <tbody id="tbody-dinheiro">
                                 {% for rec in recebimentos %}
-                                <tr class="linha-dinheiro">
+                                <tr class="linha-dinheiro" data-rec-id="{{ rec.id }}">
                                     <td>
                                         <select name="rec_motoboy_id[]" class="form-select form-select-sm rec-motoboy campo-dinheiro">
                                             <option value="">-- Selecione --</option>
@@ -834,11 +841,50 @@
     }
 }
 
-    // 5. SINCRONIZAR MOTOBOY INDIVIDUAL COM PDV
+    // 5. SINCRONIZAR PDV (AUTO-SYNC DINHEIRO A CADA 5s + BOTÃO SOB DEMANDA)
+    function inserirLinhaDinheiroPdv(item) {
+        const tbody = document.getElementById('tbody-dinheiro');
+        const tpl = document.getElementById('template-linha-dinheiro');
+        if (!tbody || !tpl || !item || !item.id) return false;
+
+        if (tbody.querySelector(`tr[data-rec-id="${item.id}"]`)) {
+            return false;
+        }
+
+        const clone = tpl.content.cloneNode(true);
+        const tr = clone.querySelector('tr');
+        tr.setAttribute('data-rec-id', item.id);
+
+        const selMb = tr.querySelector('.rec-motoboy');
+        if (selMb && item.motoboy_id) selMb.value = String(item.motoboy_id);
+
+        const inpPed = tr.querySelector('.rec-pedido');
+        if (inpPed) {
+            inpPed.value = item.numero_pedido || '';
+            inpPed.readOnly = true;
+        }
+
+        const inpVal = tr.querySelector('.rec-valor');
+        if (inpVal) {
+            inpVal.value = Number(item.valor || 0).toFixed(2);
+            inpVal.readOnly = true;
+        }
+
+        const selSt = tr.querySelector('.rec-status');
+        if (selSt) {
+            selSt.value = item.retido_motoboy ? 'RETIDO' : 'PENDENTE';
+        }
+
+        tbody.appendChild(clone);
+        return true;
+    }
+
     async function sincronizarMotoboyPDV(motoboyId, btn) {
-        const htmlOriginal = btn.innerHTML;
-        btn.disabled = true;
-        btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
+        const htmlOriginal = btn ? btn.innerHTML : '';
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
+        }
 
         try {
             const resp = await fetch('/api/pdv/sincronizar-motoboy', {
@@ -852,17 +898,54 @@
             });
             const res = await resp.json();
             if (res.success) {
-                window.location.reload();
+                if (MODO_CALCULO === 'TELE_A_TELE') {
+                    await enviarRascunhoServidor();
+                    window.location.reload();
+                    return;
+                }
+                let adicionou = false;
+                (res.recebimentos_dinheiro || []).forEach(item => {
+                    if (inserirLinhaDinheiroPdv(item)) adicionou = true;
+                });
+                if (adicionou) recalcularTudo();
             } else {
                 alert(res.message || 'Não foi possível sincronizar este motoboy.');
             }
         } catch (e) {
             alert('Erro de comunicação ao buscar entregas no PDV.');
         } finally {
-            btn.disabled = false;
-            btn.innerHTML = htmlOriginal;
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = htmlOriginal;
+            }
         }
     }
+
+    {% if loja_atual.pdv_tipo and loja_atual.pdv_tipo != 'MANUAL' and not ja_salvo %}
+    setInterval(async () => {
+        if (document.hidden) return;
+        try {
+            const resp = await fetch('/api/pdv/sincronizar-motoboy', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    data: DATA_REF,
+                    turno: TURNO_ATUAL,
+                    motoboy_id: null
+                })
+            });
+            const res = await resp.json();
+            if (res.success && Array.isArray(res.recebimentos_dinheiro)) {
+                let adicionou = false;
+                res.recebimentos_dinheiro.forEach(item => {
+                    if (inserirLinhaDinheiroPdv(item)) adicionou = true;
+                });
+                if (adicionou) recalcularTudo();
+            }
+        } catch (e) {}
+    }, 5000);
+    {% endif %}
+
 
     document.addEventListener('input', (e) => {
         if (e.target.matches('.campo-calculo, .campo-dinheiro, .campo-rascunho')) {
