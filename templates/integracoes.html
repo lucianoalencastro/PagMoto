@@ -68,7 +68,7 @@
                         Copie a URL correspondente ao seu sistema e cole na configuração de Webhooks (eventos de pedido despachado/entregue):
                     </p>
 
-                    {% set token_wh = loja.webhook_token or 'TOKEN_NAO_GERADO' %}
+                    {% set token_wh = loja.api_token_webhook or 'TOKEN_NAO_GERADO' %}
                     {% set webhooks = [
                         ('Saipos', base_url ~ '/api/webhook/saipos/' ~ token_wh),
                         ('Anota AI', base_url ~ '/api/webhook/anotaai/' ~ token_wh),
