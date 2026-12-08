@@ -294,13 +294,19 @@
                         {% set mb = item.motoboy %}
                         {% set tem_extra = item.extra and item.extra > 0 %}
                         {% set tem_pagto_2 = (item.valor_pago_2 and item.valor_pago_2 > 0) or (item.forma_pagamento_2 and item.forma_pagamento_2 != '') %}
-
-                        <tr class="linha-motoboy" data-motoboy-id="{{ mb.id }}" onclick="revelarLinha(this)">
-                            <!-- MOTOBOY -->
-                            <td>
-                                <div class="fw-bold">{{ mb.nome }}</div>
-                                {% if mb.chave_pix %}
-                                    <small class="text-body-secondary d-block" style="font-size: 0.72rem;">Pix: {{ mb.chave_pix }}</small>
+                        
+                        <!-- MOTOBOYS -->
+                        <tr class="linha-motoboy" data-motoboy-id="{{ item.motoboy.id }}" onclick="revelarLinha(this)">
+                            <td class="text-start fw-semibold col-motoboy">
+                                <div>{{ item.motoboy.nome }}</div>
+                                {% if loja_atual.pdv_tipo and loja_atual.pdv_tipo != 'MANUAL' %}
+                                    <div>
+                                        <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle mt-1"
+                                            id="badge-pdv-mb-{{ item.motoboy.id }}"
+                                            style="{{ '' if (item.qtd_entregas_avulsas or 0) > 0 else 'display:none;' }}">
+                                            <i class="bi bi-bicycle"></i> PDV: <span class="qtd-pdv-num">{{ item.qtd_entregas_avulsas or 0 }}</span> tele(s)
+                                        </span>
+                                    </div>
                                 {% endif %}
                             </td>
 
@@ -484,7 +490,7 @@
                             </thead>
                             <tbody id="tbody-dinheiro">
                                 {% for rec in recebimentos %}
-                                <tr class="linha-dinheiro" data-rec-id="{{ rec.id }}">
+                                <tr class="linha-dinheiro" data-rec-id="{{ rec.id }}" data-origem="{{ rec.origem or 'MANUAL' }}">
                                     <td>
                                         <select name="rec_motoboy_id[]" class="form-select form-select-sm rec-motoboy campo-dinheiro">
                                             <option value="">-- Selecione --</option>
@@ -803,6 +809,9 @@
 
     const dinheiro = [];
     document.querySelectorAll('#tbody-dinheiro .linha-dinheiro').forEach(tr => {
+        const origem = tr.dataset.origem || 'MANUAL';
+        if (origem !== 'MANUAL') return;
+
         const mbVal = tr.querySelector('.rec-motoboy')?.value || '';
         const pedVal = tr.querySelector('.rec-pedido')?.value || '';
         const valNum = tr.querySelector('.rec-valor')?.value || '';
@@ -847,13 +856,27 @@
         const tpl = document.getElementById('template-linha-dinheiro');
         if (!tbody || !tpl || !item || !item.id) return false;
 
+        // 1. Bloqueia se o mesmo ID já existe na tabela
         if (tbody.querySelector(`tr[data-rec-id="${item.id}"]`)) {
             return false;
         }
 
+        // 2. Bloqueia também se já existe linha com mesmo pedido, motoboy e valor
+        const pedNovo = String(item.numero_pedido || '').trim();
+        const mbNovo = String(item.motoboy_id || '');
+        const valNovo = Number(item.valor || 0).toFixed(2);
+        const jaExisteIgual = Array.from(tbody.querySelectorAll('.linha-dinheiro')).some(tr => {
+            const p = String(tr.querySelector('.rec-pedido')?.value || '').trim();
+            const m = String(tr.querySelector('.rec-motoboy')?.value || '');
+            const v = parseNum(tr.querySelector('.rec-valor')?.value).toFixed(2);
+            return pedNovo !== '' && p === pedNovo && m === mbNovo && v === valNovo;
+        });
+        if (jaExisteIgual) return false;
+
         const clone = tpl.content.cloneNode(true);
         const tr = clone.querySelector('tr');
         tr.setAttribute('data-rec-id', item.id);
+        tr.setAttribute('data-origem', item.origem || 'PDV');
 
         const selMb = tr.querySelector('.rec-motoboy');
         if (selMb && item.motoboy_id) selMb.value = String(item.motoboy_id);
