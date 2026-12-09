@@ -95,14 +95,12 @@
                             {% if mb.telefone %}
                             {% set tel_limpo = mb.telefone|replace('(', '')|replace(')', '')|replace('-', '')|replace(' ', '')|replace('+', '') %}
                             {% set tel_whats = tel_limpo if tel_limpo.startswith('55') else '55' ~ tel_limpo %}
-                            <a href="https://wa.me{{ tel_whats }}"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            class="btn btn-outline-success btn-sm"
-                            onclick="event.stopPropagation(); montarLinkWhatsApp(this, {{ mb.id }}, '{{ mb.nome|e }}', '{{ tel_whats }}', '{{ mb.token_acesso or '' }}');"
-                            title="Enviar resumo no WhatsApp">
+                            <button type="button"
+                                    class="btn btn-outline-success btn-sm"
+                                    onclick="event.stopPropagation(); enviarWhatsAppMotoboy({{ mb.id }}, '{{ mb.nome|e }}', '{{ mb.telefone or '' }}', '{{ mb.token_acesso or '' }}')"
+                                    title="Enviar resumo no WhatsApp">
                                 <i class="bi bi-whatsapp"></i>
-                            </a>
+                            </button>
                             {% endif %}
                             {% if not ja_salvo and loja_atual.pdv_tipo and loja_atual.pdv_tipo != 'MANUAL' %}
                             <button type="button" class="btn btn-outline-primary btn-sm"
@@ -284,9 +282,9 @@
                             <th>Valor Pago<br><span class="text-light fw-normal">(R$)</span></th>
                             <th>Forma Pagto</th>
                             <th>Saldo Final<br><span class="text-light fw-normal">(Loja / Motoboy)</span></th>
-                            {% if loja_atual.pdv_tipo and loja_atual.pdv_tipo != 'MANUAL' %}
-                            <th class="no-print">PDV</th>
-                            {% endif %}
+                            <th class="text-center no-print">
+                                {{ 'Ações' if (loja_atual.pdv_tipo and loja_atual.pdv_tipo != 'MANUAL') else 'Enviar Resumo' }}
+                            </th>
                         </tr>
                     </thead>
                     <tbody>
@@ -426,15 +424,22 @@
                             </td>
 
                             <!-- BOTÃO DISCRETO PUXAR PDV -->
-                            {% if loja_atual.pdv_tipo and loja_atual.pdv_tipo != 'MANUAL' %}
                             <td class="text-center no-print">
-                                <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2"
-                                        onclick="event.stopPropagation(); sincronizarMotoboyPDV({{ mb.id }}, this)"
-                                        title="Puxar entregas deste motoboy da {{ loja_atual.pdv_tipo }}">
-                                    <i class="bi bi-arrow-repeat"></i> PDV
-                                </button>
+                                <div class="d-inline-flex align-items-center gap-1">
+                                    {% if loja_atual.pdv_tipo and loja_atual.pdv_tipo != 'MANUAL' and not ja_salvo %}
+                                        <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2"
+                                                onclick="event.stopPropagation(); sincronizarMotoboyPDV({{ mb.id }}, this)"
+                                                title="Puxar entregas deste motoboy da {{ loja_atual.pdv_tipo }}">
+                                            <i class="bi bi-arrow-repeat"></i> PDV
+                                        </button>
+                                    {% endif %}
+                                    <button type="button" class="btn btn-outline-success btn-sm py-0 px-2"
+                                            onclick="event.stopPropagation(); enviarWhatsAppMotoboy({{ mb.id }}, '{{ mb.nome|e }}', '{{ mb.telefone or '' }}', '{{ mb.token_acesso or '' }}')"
+                                            title="Enviar resumo do fechamento no WhatsApp">
+                                        <i class="bi bi-whatsapp"></i>
+                                    </button>
+                                </div>
                             </td>
-                            {% endif %}
                         </tr>
                         {% endfor %}
                     </tbody>
@@ -900,6 +905,7 @@
         return true;
     }
 
+
     async function sincronizarMotoboyPDV(motoboyId, btn) {
         const htmlOriginal = btn ? btn.innerHTML : '';
         if (btn) {
@@ -924,11 +930,46 @@
                     window.location.reload();
                     return;
                 }
-                let adicionou = false;
+
+                let alterouPlanilha = false;
+
+                // 1. Atualiza o contador informativo PDV: X tele(s) abaixo do nome do motoboy
+                if (res.resumo_entregas) {
+                    Object.entries(res.resumo_entregas).forEach(([mbId, info]) => {
+                        const badge = document.getElementById(`badge-pdv-mb-${mbId}`);
+                        if (badge) {
+                            const numEl = badge.querySelector('.qtd-pdv-num');
+                            if (numEl) numEl.textContent = info.qtd || 0;
+                            badge.style.display = (info.qtd || 0) > 0 ? '' : 'none';
+                        }
+                    });
+                }
+
+                // 2. Preenche automaticamente as Faixas de KM calculadas pela rota real (OSRM)
+                if (res.faixas_por_mb) {
+                    Object.entries(res.faixas_por_mb).forEach(([mbId, mapaFaixas]) => {
+                        const tr = document.querySelector(`.linha-motoboy[data-motoboy-id="${mbId}"]`);
+                        if (!tr) return;
+
+                        Object.entries(mapaFaixas).forEach(([faixaId, qtdCalc]) => {
+                            const inp = tr.querySelector(`input[name="qtd_${mbId}_${faixaId}"], input[name="faixa_${mbId}_${faixaId}"]`);
+                            if (inp && Number(qtdCalc) > 0) {
+                                inp.value = String(qtdCalc);
+                                alterouPlanilha = true;
+                            }
+                        });
+                    });
+                }
+
+                // 3. Insere eventuais novos pedidos em dinheiro sem duplicar
                 (res.recebimentos_dinheiro || []).forEach(item => {
-                    if (inserirLinhaDinheiroPdv(item)) adicionou = true;
+                    if (inserirLinhaDinheiroPdv(item)) alterouPlanilha = true;
                 });
-                if (adicionou) recalcularTudo();
+
+                if (alterouPlanilha) {
+                    recalcularTudo();
+                    agendarRascunho();
+                }
             } else {
                 alert(res.message || 'Não foi possível sincronizar este motoboy.');
             }
@@ -1143,16 +1184,35 @@
         }
     }
 
-    function montarLinkWhatsApp(linkEl, mbId, nomeMb, telWhats, tokenExtrato) {
+    function enviarWhatsAppMotoboy(mbId, nomeMb, telefoneRaw, tokenExtrato) {
         const container = document.querySelector(`.linha-motoboy[data-motoboy-id="${mbId}"]`);
         if (!container) return;
 
-        let itens = [];
-        container.querySelectorAll(`.item-tele-${mbId}`).forEach(li => {
-            const ped = li.querySelector('span:first-child')?.innerText.trim() || 'Tele';
-            const val = li.querySelector('.text-success')?.innerText.trim() || '';
-            itens.push(`- ${ped}: ${val}`);
-        });
+        let linhasEntregas = [];
+
+        if (MODO_CALCULO === 'TELE_A_TELE') {
+            container.querySelectorAll(`.item-tele-${mbId}`).forEach(li => {
+                const ped = li.querySelector('span:first-child')?.innerText.trim() || 'Tele';
+                const val = li.querySelector('.text-success')?.innerText.trim() || '';
+                linhasEntregas.push(`- ${ped}: ${val}`);
+            });
+        } else {
+            // Modo FAIXAS: lê cada coluna de KM com quantidade > 0
+            const cabecalhos = Array.from(document.querySelectorAll('#tabela-principal thead th'));
+            const celulas = Array.from(container.querySelectorAll('td'));
+            celulas.forEach((td, idx) => {
+                const inpFaixa = td.querySelector('.campo-faixa');
+                if (inpFaixa) {
+                    const qtd = parseInt(inpFaixa.value || '0', 10);
+                    const unit = parseNum(inpFaixa.dataset.valor);
+                    if (qtd > 0) {
+                        const nomeFaixa = cabecalhos[idx]?.innerText.split('\n')[0].trim() || 'Faixa';
+                        const sub = (qtd * unit).toFixed(2).replace('.', ',');
+                        linhasEntregas.push(`- ${nomeFaixa}: ${qtd}x (R$ ${sub})`);
+                    }
+                }
+            });
+        }
 
         const encostada = parseNum(container.querySelector('.campo-encostada')?.value);
         const extra = parseNum(container.querySelector('.campo-extra')?.value);
@@ -1165,8 +1225,8 @@
 
         let texto = `Olá ${nomeMb}! Segue o resumo do seu fechamento na {{ loja_atual.nome }} ({{ data_formatada }}):\n\n`;
 
-        if (itens.length > 0) {
-            texto += `Entregas:\n${itens.join('\n')}\n\n`;
+        if (linhasEntregas.length > 0) {
+            texto += `Entregas:\n${linhasEntregas.join('\n')}\n\n`;
         }
         if (encostada > 0) texto += `(+) Encostada: R$ ${encostada.toFixed(2).replace('.', ',')}\n`;
         if (extra > 0) texto += `(+) Extra: R$ ${extra.toFixed(2).replace('.', ',')}\n`;
@@ -1182,7 +1242,16 @@
             texto += `\n\nExtrato completo: ${window.location.origin}/extrato/${tokenExtrato}`;
         }
 
-        linkEl.href = `https://wa.me{telWhats}?text=${encodeURIComponent(texto)}`;
+        let digitos = String(telefoneRaw || '').replace(/\D/g, '');
+        if (digitos && !digitos.startsWith('55') && (digitos.length === 10 || digitos.length === 11)) {
+            digitos = '55' + digitos;
+        }
+
+        const urlWhats = digitos
+            ? `https://whatsapp.com{digitos}&text=${encodeURIComponent(texto)}`
+            : `https://whatsapp.com{encodeURIComponent(texto)}`;
+
+        window.open(urlWhats, '_blank', 'noopener,noreferrer');
     }
 
 

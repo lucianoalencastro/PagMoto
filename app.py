@@ -84,7 +84,17 @@ def executar_migracoes_automaticas():
                 conn.execute(text("ALTER TABLE lojas ADD COLUMN data_turno_ativo DATE"))
             if "turno_ativo" not in colunas_lojas:
                 conn.execute(text("ALTER TABLE lojas ADD COLUMN turno_ativo VARCHAR(20)"))
+            if "endereco" not in colunas_lojas:
+                conn.execute(text("ALTER TABLE lojas ADD COLUMN endereco VARCHAR(255)"))
+            if "latitude" not in colunas_lojas:
+                conn.execute(text("ALTER TABLE lojas ADD COLUMN latitude FLOAT"))
+            if "longitude" not in colunas_lojas:
+                conn.execute(text("ALTER TABLE lojas ADD COLUMN longitude FLOAT"))
 
+        if "entregas_tele" in tabelas:
+            colunas_entregas = [c["name"] for c in inspector.get_columns("entregas_tele")]
+            if "distancia_km" not in colunas_entregas:
+                conn.execute(text("ALTER TABLE entregas_tele ADD COLUMN distancia_km FLOAT"))
 
         if "motoboys" in tabelas:
             colunas_mb = [c["name"] for c in inspector.get_columns("motoboys")]
@@ -530,6 +540,7 @@ def atualizar_loja():
         loja_id=session["loja_id"],
         nome=request.form.get("nome"),
         cnpj=request.form.get("cnpj"),
+        endereco=request.form.get("endereco"),
         encostada_str=request.form.get("valor_encostada_padrao"),
         modo_calculo=request.form.get("modo_calculo", "FAIXAS"),
         trabalha_turnos=trabalha_turnos,

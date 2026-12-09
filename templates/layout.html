@@ -127,13 +127,21 @@
                                         </a>
                                     </li>
                                     {% endif %}
-                                    {% if minhas_lojas|length > 1 %}
-                                    <li><hr class="dropdown-divider"></li>
-                                    <li>
-                                        <a class="dropdown-item" href="/selecionar-loja">
-                                            <i class="bi bi-arrow-left-right me-2"></i>Trocar Loja
-                                        </a>
-                                    </li>
+                                    {% if not usuario_atual.loja_vinculada_id %}
+                                        <li><hr class="dropdown-divider"></li>
+                                        {% if minhas_lojas|length > 1 %}
+                                            <li>
+                                                <a class="dropdown-item" href="/selecionar-loja">
+                                                    <i class="bi bi-shop me-1 text-primary"></i> Trocar ou adicionar loja
+                                                </a>
+                                            </li>
+                                        {% else %}
+                                            <li>
+                                                <a class="dropdown-item" href="/selecionar-loja">
+                                                    <i class="bi bi-plus-circle me-1 text-success"></i> + Adicionar loja
+                                                </a>
+                                            </li>
+                                        {% endif %}
                                     {% endif %}
                                     <li><hr class="dropdown-divider"></li>
                                     <li>

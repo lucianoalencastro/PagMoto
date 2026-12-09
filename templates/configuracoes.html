@@ -39,6 +39,27 @@
                         </div>
 
                         <div class="mb-3">
+                            <label for="endereco" class="form-label fw-semibold">
+                                Endereço Completo da Loja
+                                {% if loja.latitude and loja.longitude %}
+                                    <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle ms-1">
+                                        <i class="bi bi-geo-alt-fill"></i> GPS localizado
+                                    </span>
+                                {% elif loja.endereco %}
+                                    <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle ms-1">
+                                        <i class="bi bi-exclamation-triangle"></i> Endereço não localizado no mapa
+                                    </span>
+                                {% endif %}
+                            </label>
+                            <input type="text" class="form-control" id="endereco" name="endereco"
+                                value="{{ loja.endereco or '' }}"
+                                placeholder="Ex: Av. Juca Batista, 1200 - Ipanema, Porto Alegre - RS">
+                            <div class="form-text">
+                                Usado para calcular a distância real pelas ruas (via PDV) e preencher as Faixas de KM automaticamente.
+                            </div>
+                        </div>
+
+                        <div class="mb-3">
                             <label class="form-label small fw-semibold">Valor Padrão da Encostada / Diária (R$)</label>
                             <input type="number" step="0.01" min="0" name="valor_encostada_padrao" class="form-control"
                                    value="{{ '%.2f'|format(loja.valor_encostada_padrao or 0) }}">

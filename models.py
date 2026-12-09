@@ -32,6 +32,9 @@ class Loja(db.Model):
     usuario_id = db.Column(db.Integer, db.ForeignKey('usuarios.id'), nullable=False)
     nome = db.Column(db.String(100), nullable=False)
     cnpj = db.Column(db.String(20), nullable=True)
+    endereco = db.Column(db.String(255), nullable=True)
+    latitude = db.Column(db.Float, nullable=True)
+    longitude = db.Column(db.Float, nullable=True)
     valor_encostada_padrao = db.Column(db.Numeric(10, 2), default=0.00)
     ativo = db.Column(db.Boolean, default=True)
     vencimento_assinatura = db.Column(db.Date, nullable=True)
@@ -155,6 +158,9 @@ class EntregaTele(db.Model):
     origem = db.Column(db.String(30), nullable=False, default='MANUAL')  # 'MANUAL', 'SAIPOS', 'ANOTAAI', etc.
 
     valor_taxa = db.Column(db.Numeric(10, 2), nullable=False, default=0.00)
+    distancia_km = db.Column(db.Float, nullable=True)
+    bairro_ou_distancia = db.Column(db.String(100), nullable=True)
+
     bairro_ou_distancia = db.Column(db.String(100), nullable=True)
     nome_entregador_externo = db.Column(db.String(100), nullable=True)
 

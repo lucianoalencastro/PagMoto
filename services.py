@@ -5,6 +5,8 @@ import re
 import secrets
 import os
 import urllib.request
+from math import radians, sin, cos, sqrt, atan2
+import urllib.parse
 from werkzeug.security import generate_password_hash, check_password_hash
 from fpdf import FPDF
 
@@ -37,6 +39,64 @@ FUSO_BRASIL = ZoneInfo("America/Sao_Paulo")
 
 def agora_brasil() -> datetime:
     return datetime.now(FUSO_BRASIL)
+
+
+def geocodificar_endereco(endereco: str):
+    """Converte endereço textual em (latitude, longitude) via Photon/OpenStreetMap."""
+    if not endereco or not str(endereco).strip():
+        return None, None
+    try:
+        query = urllib.parse.quote(str(endereco).strip())
+        host = "https://" + "photon." + "komoot.io"
+        url = f"{host}/api/?q={query}&limit=1"
+        req = urllib.request.Request(url, headers={"User-Agent": "PagMoto/2.1"})
+        with urllib.request.urlopen(req, timeout=3.5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            features = data.get("features", [])
+            if features:
+                lon, lat = features[0]["geometry"]["coordinates"]
+                return float(lat), float(lon)
+    except Exception as e:
+        print(f"[PagMoto Geo] Aviso ao geocodificar endereço: {e}")
+    return None, None
+
+
+def calcular_km_rota_real(lat_loja: float, lon_loja: float, lat_cli: float, lon_cli: float) -> float:
+    """Calcula a distância real pelas ruas via OSRM com fallback."""
+    try:
+        host = "https://" + "router." + "project-osrm.org"
+        url = f"{host}/route/v1/driving/{lon_loja},{lat_loja};{lon_cli},{lat_cli}?overview=false"
+        req = urllib.request.Request(url, headers={"User-Agent": "PagMoto/2.1"})
+        with urllib.request.urlopen(req, timeout=2.5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            if data.get("code") == "Ok" and data.get("routes"):
+                metros = float(data["routes"][0]["distance"])
+                return round(metros / 1000.0, 2)
+    except Exception as e:
+        print(f"[PagMoto OSRM] Fallback matemático acionado: {e}")
+
+    R = 6371.0
+    dlat = radians(lat_cli - lat_loja)
+    dlon = radians(lon_cli - lon_loja)
+    a = sin(dlat / 2)**2 + cos(radians(lat_loja)) * cos(radians(lat_cli)) * sin(dlon / 2)**2
+    return round(R * 2 * atan2(sqrt(a), sqrt(1 - a)) * 1.30, 2)
+
+
+def identificar_faixa_por_km(faixas: list, km: float):
+    """Encontra a FaixaTarifa ativa correspondente à quilometragem (ex: '0 a 4 km', '4.1 a 8 km')."""
+    if km is None or not faixas:
+        return None
+    for f in faixas:
+        nums = [float(n.replace(",", ".")) for n in re.findall(r"\d+(?:[.,]\d+)?", f.descricao or "")]
+        if len(nums) >= 2:
+            min_km, max_km = min(nums[0], nums[1]), max(nums[0], nums[1])
+            if min_km <= km <= max_km:
+                return f
+        elif len(nums) == 1:
+            if km <= nums[0]:
+                return f
+    # Se ultrapassar a maior faixa cadastrada, retorna a última faixa ativa (maior distância)
+    return faixas[-1]
 
 
 class AuthService:
@@ -566,13 +626,22 @@ class FechamentoService:
             query_din = query_din.filter_by(motoboy_id=int(motoboy_id))
 
         recebimentos = query_din.all()
+        faixas_ativas = self.repo.get_faixas_ativas(loja_id)
 
         resumo_entregas = {}
+        faixas_por_mb = {}
         for ent in entregas:
             if ent.motoboy_id and ent.status_entrega in ("ATIVA", "CANCELADA_POS_SAIDA"):
                 item = resumo_entregas.setdefault(ent.motoboy_id, {"qtd": 0, "valor": 0.0})
                 item["qtd"] += 1
                 item["valor"] = round(item["valor"] + float(ent.valor_taxa or 0), 2)
+
+                if getattr(ent, "distancia_km", None) is not None and faixas_ativas:
+                    faixa_match = identificar_faixa_por_km(faixas_ativas, float(ent.distancia_km))
+                    if faixa_match:
+                        mb_map = faixas_por_mb.setdefault(str(ent.motoboy_id), {})
+                        f_key = str(faixa_match.id)
+                        mb_map[f_key] = mb_map.get(f_key, 0) + 1
 
         lista_din = [
             {
@@ -590,6 +659,7 @@ class FechamentoService:
             "success": True,
             "pdv_tipo": loja.pdv_tipo,
             "resumo_entregas": resumo_entregas,
+            "faixas_por_mb": faixas_por_mb,
             "recebimentos_dinheiro": lista_din,
             "total_entregas_encontradas": len(entregas),
             "total_dinheiro_encontrado": len(lista_din)
@@ -955,6 +1025,7 @@ class ConfiguracaoService:
         nome: str,
         encostada_str: str,
         cnpj: str = None,
+        endereco: str = None,
         modo_calculo: str = None,
         trabalha_turnos: bool = None,
         trabalha_madrugada: bool = None,
@@ -972,6 +1043,17 @@ class ConfiguracaoService:
 
         if cnpj is not None:
             loja.cnpj = cnpj.strip() or None
+        if endereco is not None:
+            end_limpo = endereco.strip() or None
+            if end_limpo != getattr(loja, "endereco", None) or (end_limpo and not getattr(loja, "latitude", None)):
+                loja.endereco = end_limpo
+                if end_limpo:
+                    lat, lon = geocodificar_endereco(end_limpo)
+                    loja.latitude = lat
+                    loja.longitude = lon
+                else:
+                    loja.latitude = None
+                    loja.longitude = None
         if trabalha_madrugada is not None:
             loja.trabalha_madrugada = bool(trabalha_madrugada)
         if reter_dinheiro_automatico is not None:
@@ -1353,6 +1435,21 @@ class WebhookService:
         else:
             data_hoje = agora_brasil().date()
             turno_atual = "DIA" if getattr(loja, "trabalha_turnos", True) else "UNICO"
+        
+        distancia_km = None
+        if getattr(loja, "latitude", None) and getattr(loja, "longitude", None):
+            lat_cli = dados_padronizados.get("lat")
+            lon_cli = dados_padronizados.get("lon")
+            if (lat_cli is None or lon_cli is None) and dados_padronizados.get("endereco_cliente"):
+                lat_cli, lon_cli = geocodificar_endereco(dados_padronizados["endereco_cliente"])
+            if lat_cli is not None and lon_cli is not None:
+                try:
+                    distancia_km = calcular_km_rota_real(
+                        float(loja.latitude), float(loja.longitude),
+                        float(lat_cli), float(lon_cli)
+                    )
+                except Exception:
+                    distancia_km = None
 
         nova_entrega = EntregaTele(
             loja_id=loja.id,
@@ -1365,7 +1462,8 @@ class WebhookService:
             valor_taxa=valor_taxa,
             bairro_ou_distancia=bairro or None,
             nome_entregador_externo=entregador_nome or None,
-            status_entrega="ATIVA"
+            status_entrega="ATIVA",
+            distancia_km=distancia_km
         )
         db.session.add(nova_entrega)
 
@@ -1397,7 +1495,8 @@ class WebhookService:
 
     def adaptar_payload_saipos(self, payload: dict) -> dict:
         data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
-        delivery = data.get("delivery") or {}
+        delivery = data.get("delivery") or data.get("deliveryAddress") or data.get("delivery_address") or {}
+        coords = delivery.get("coordinates") or data.get("coordinates") or {}
         courier = data.get("courier") or delivery.get("courier") or {}
         payments = data.get("payments") or []
 
@@ -1409,20 +1508,35 @@ class WebhookService:
                 pagamento_dinheiro = True
                 valor_dinheiro += self._to_decimal(pg.get("amount") or pg.get("value") or data.get("total_amount"))
 
+        rua = delivery.get("street") or delivery.get("streetName") or data.get("street") or ""
+        numero = delivery.get("number") or delivery.get("streetNumber") or data.get("number") or ""
+        bairro = delivery.get("neighborhood") or data.get("neighborhood") or ""
+        cidade = delivery.get("city") or data.get("city") or ""
+        uf = delivery.get("state") or data.get("state") or ""
+        endereco_montado = delivery.get("formatted_address") or delivery.get("formattedAddress") or ""
+        if not endereco_montado and rua:
+            partes = [f"{rua}, {numero}".strip(", "), bairro, cidade, uf]
+            endereco_montado = " - ".join([p for p in partes if p])
+
         return {
             "pedido_externo_id": data.get("order_id") or data.get("id") or payload.get("order_id"),
             "numero_pedido": data.get("display_id") or data.get("order_number") or data.get("order_id") or data.get("id"),
             "status": payload.get("event") or data.get("status") or payload.get("status") or "DESPACHADO",
             "valor_taxa": data.get("delivery_fee") or delivery.get("fee") or data.get("taxa_entrega") or 0,
             "motoboy_nome": courier.get("name") or data.get("courier_name") or data.get("entregador") or "",
-            "bairro": delivery.get("neighborhood") or data.get("neighborhood") or "",
+            "bairro": bairro,
             "pagamento_dinheiro": pagamento_dinheiro,
-            "valor_dinheiro": valor_dinheiro
+            "valor_dinheiro": valor_dinheiro,
+            "lat": coords.get("latitude") or coords.get("lat") or delivery.get("latitude") or data.get("latitude"),
+            "lon": coords.get("longitude") or coords.get("lng") or delivery.get("longitude") or data.get("longitude"),
+            "endereco_cliente": endereco_montado,
         }
 
     def adaptar_payload_anotaai(self, payload: dict) -> dict:
         order = payload.get("order") if isinstance(payload.get("order"), dict) else payload
         motoboy_obj = order.get("motoboy") or order.get("deliveryMan") or {}
+        address = order.get("address") or {}
+        coords = address.get("coordinates") or {}
         pagamento = str(order.get("paymentMethod") or order.get("payment") or "").upper()
         eh_dinheiro = "DINHEIRO" in pagamento or "MONEY" in pagamento or "CASH" in pagamento
         return {
@@ -1431,14 +1545,18 @@ class WebhookService:
             "status": payload.get("event") or order.get("status") or "DESPACHADO",
             "valor_taxa": order.get("deliveryPrice") or order.get("deliveryFee") or 0,
             "motoboy_nome": motoboy_obj.get("name") if isinstance(motoboy_obj, dict) else str(motoboy_obj or ""),
-            "bairro": (order.get("address") or {}).get("neighborhood", ""),
+            "bairro": address.get("neighborhood", ""),
             "pagamento_dinheiro": eh_dinheiro,
-            "valor_dinheiro": order.get("total") or order.get("totalPrice") or 0
+            "valor_dinheiro": order.get("total") or order.get("totalPrice") or 0,
+            "lat": coords.get("lat") or coords.get("latitude") or address.get("latitude"),
+            "lon": coords.get("lng") or coords.get("longitude") or address.get("longitude"),
+            "endereco_cliente": address.get("formattedAddress") or address.get("street") or "",
         }
 
     def adaptar_payload_cardapioweb(self, payload: dict) -> dict:
         order = payload.get("order") if isinstance(payload.get("order"), dict) else payload
         motoboy_obj = order.get("deliveryman") or order.get("courier") or {}
+        address = order.get("delivery_address") or {}
         pagamento = str(order.get("payment_method") or "").upper()
         eh_dinheiro = "DINHEIRO" in pagamento or "CASH" in pagamento
         return {
@@ -1447,14 +1565,18 @@ class WebhookService:
             "status": payload.get("event") or order.get("status") or "DESPACHADO",
             "valor_taxa": order.get("delivery_fee") or 0,
             "motoboy_nome": motoboy_obj.get("name") if isinstance(motoboy_obj, dict) else str(motoboy_obj or ""),
-            "bairro": (order.get("delivery_address") or {}).get("neighborhood", ""),
+            "bairro": address.get("neighborhood", ""),
             "pagamento_dinheiro": eh_dinheiro,
-            "valor_dinheiro": order.get("total_amount") or order.get("total") or 0
+            "valor_dinheiro": order.get("total_amount") or order.get("total") or 0,
+            "lat": address.get("latitude") or order.get("latitude"),
+            "lon": address.get("longitude") or order.get("longitude"),
+            "endereco_cliente": address.get("street") or address.get("formatted_address") or "",
         }
 
     def adaptar_payload_menuintegrado(self, payload: dict) -> dict:
         pedido = payload.get("pedido") if isinstance(payload.get("pedido"), dict) else payload
         entregador = pedido.get("entregador") or {}
+        endereco = pedido.get("endereco") or {}
         forma_pg = str(pedido.get("forma_pagamento") or "").upper()
         eh_dinheiro = "DINHEIRO" in forma_pg
         return {
@@ -1463,9 +1585,12 @@ class WebhookService:
             "status": payload.get("evento") or pedido.get("status") or "DESPACHADO",
             "valor_taxa": pedido.get("valor_entrega") or pedido.get("taxa_entrega") or 0,
             "motoboy_nome": entregador.get("nome") if isinstance(entregador, dict) else str(entregador or ""),
-            "bairro": (pedido.get("endereco") or {}).get("bairro", ""),
+            "bairro": endereco.get("bairro", ""),
             "pagamento_dinheiro": eh_dinheiro,
-            "valor_dinheiro": pedido.get("valor_total") or 0
+            "valor_dinheiro": pedido.get("valor_total") or 0,
+            "lat": endereco.get("latitude") or pedido.get("latitude"),
+            "lon": endereco.get("longitude") or pedido.get("longitude"),
+            "endereco_cliente": endereco.get("logradouro") or endereco.get("endereco_completo") or "",
         }
 
     def adaptar_payload_generico(self, payload: dict) -> dict:
@@ -1477,6 +1602,9 @@ class WebhookService:
             "motoboy_nome": payload.get("motoboy_nome") or payload.get("motoboy") or "",
             "bairro": payload.get("bairro") or "",
             "pagamento_dinheiro": bool(payload.get("pagamento_dinheiro", False)),
-            "valor_dinheiro": payload.get("valor_dinheiro") or 0
+            "valor_dinheiro": payload.get("valor_dinheiro") or 0,
+            "lat": payload.get("latitude") or payload.get("lat"),
+            "lon": payload.get("longitude") or payload.get("lon"),
+            "endereco_cliente": payload.get("endereco_cliente") or payload.get("endereco") or "",
         }
 
