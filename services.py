@@ -42,22 +42,46 @@ def agora_brasil() -> datetime:
 
 
 def geocodificar_endereco(endereco: str):
-    """Converte endereço textual em (latitude, longitude) via Photon/OpenStreetMap."""
+    """Converte endereço textual em (latitude, longitude) via Photon e Nominatim (OpenStreetMap)."""
     if not endereco or not str(endereco).strip():
         return None, None
-    try:
-        query = urllib.parse.quote(str(endereco).strip())
-        host = "https://" + "photon." + "komoot.io"
-        url = f"{host}/api/?q={query}&limit=1"
-        req = urllib.request.Request(url, headers={"User-Agent": "PagMoto/2.1"})
-        with urllib.request.urlopen(req, timeout=3.5) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            features = data.get("features", [])
-            if features:
-                lon, lat = features[0]["geometry"]["coordinates"]
-                return float(lat), float(lon)
-    except Exception as e:
-        print(f"[PagMoto Geo] Aviso ao geocodificar endereço: {e}")
+
+    texto_base = str(endereco).strip()
+    # Gera variações progressivas (completo -> sem bairro/nº extra) para garantir localização
+    partes = [p.strip() for p in texto_base.split(",") if p.strip()]
+    tentativas = [texto_base]
+    if len(partes) >= 3:
+        tentativas.append(f"{partes[0]}, {partes[-1]}")  # Ex: "Avenida Rodrigues da Fonseca, Porto Alegre - RS"
+
+    for termo in tentativas:
+        # 1. Tenta via Photon (Komoot)
+        try:
+            query = urllib.parse.quote(termo)
+            host_photon = "https://" + "photon." + "komoot.io"
+            url = f"{host_photon}/api/?q={query}&limit=1"
+            req = urllib.request.Request(url, headers={"User-Agent": "PagMoto/2.1"})
+            with urllib.request.urlopen(req, timeout=3.5) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                features = data.get("features", [])
+                if features:
+                    lon, lat = features[0]["geometry"]["coordinates"]
+                    return float(lat), float(lon)
+        except Exception:
+            pass
+
+        # 2. Fallback via Nominatim (OpenStreetMap Oficial)
+        try:
+            query = urllib.parse.quote(termo)
+            host_nom = "https://" + "nominatim." + "openstreetmap.org"
+            url = f"{host_nom}/search?q={query}&format=json&limit=1"
+            req = urllib.request.Request(url, headers={"User-Agent": "PagMotoApp/2.1 (contato@pagmoto.com.br)"})
+            with urllib.request.urlopen(req, timeout=4.0) as resp:
+                resultados = json.loads(resp.read().decode("utf-8"))
+                if resultados:
+                    return float(resultados[0]["lat"]), float(resultados[0]["lon"])
+        except Exception as e:
+            print(f"[PagMoto Geo] Aviso Nominatim: {e}")
+
     return None, None
 
 
