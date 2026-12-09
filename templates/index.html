@@ -1201,10 +1201,10 @@
             const cabecalhos = Array.from(document.querySelectorAll('#tabela-principal thead th'));
             const celulas = Array.from(container.querySelectorAll('td'));
             celulas.forEach((td, idx) => {
-                const inpFaixa = td.querySelector('.campo-faixa');
+                const inpFaixa = td.querySelector('input[name^="qtd_"], input[name^="faixa_"]');
                 if (inpFaixa) {
                     const qtd = parseInt(inpFaixa.value || '0', 10);
-                    const unit = parseNum(inpFaixa.dataset.valor);
+                    const unit = parseNum(inpFaixa.dataset.valor || cabecalhos[idx]?.innerText.match(/[\d,.]+$/)?.[0]);
                     if (qtd > 0) {
                         const nomeFaixa = cabecalhos[idx]?.innerText.split('\n')[0].trim() || 'Faixa';
                         const sub = (qtd * unit).toFixed(2).replace('.', ',');
@@ -1247,12 +1247,14 @@
             digitos = '55' + digitos;
         }
 
+        const baseWhats = "https://" + "api." + "whatsapp.com" + "/send";
         const urlWhats = digitos
-            ? `https://whatsapp.com{digitos}&text=${encodeURIComponent(texto)}`
-            : `https://whatsapp.com{encodeURIComponent(texto)}`;
+            ? `${baseWhats}?phone=${digitos}&text=${encodeURIComponent(texto)}`
+            : `${baseWhats}?text=${encodeURIComponent(texto)}`;
 
         window.open(urlWhats, '_blank', 'noopener,noreferrer');
     }
+
 
 
 </script>
