@@ -281,7 +281,9 @@
                             <th class="col-total-pagar">Total a Pagar</th>
                             <th>Valor Pago<br><span class="text-light fw-normal">(R$)</span></th>
                             <th>Forma Pagto</th>
-                            <th>Saldo Final<br><span class="text-light fw-normal">(Loja / Motoboy)</span></th>
+                            <th class="text-center" style="width: 145px; min-width: 145px;">
+                                SALDO FINAL<br><small class="fw-normal">(LOJA / MOTOBOY)</small>
+                            </th>
                             <th class="text-center no-print">
                                 {{ 'Ações' if (loja_atual.pdv_tipo and loja_atual.pdv_tipo != 'MANUAL') else 'Enviar Resumo' }}
                             </th>
@@ -319,23 +321,26 @@
                             {% endfor %}
 
                             <!-- ENCOSTADA / EXTRA -->
-                            <td class="dado-sensivel">
-                                <div class="d-flex align-items-center justify-content-center gap-1">
-                                    <select name="encostada_{{ mb.id }}" class="form-select form-select-sm campo-calculo campo-encostada" style="width: 125px;">
-                                        <option value="{{ valor_encostada_padrao }}" {% if item.encostada and item.encostada > 0 %}selected{% endif %}>
-                                            Sim (R$ {{ "%.2f"|format(valor_encostada_padrao)|replace('.', ',') }})
-                                        </option>
-                                        <option value="0" {% if not item.encostada or item.encostada == 0 %}selected{% endif %}>
-                                            Não (R$ 0,00)
-                                        </option>
-                                    </select>
-                                    <button type="button" class="btn btn-outline-secondary btn-sm px-1 no-print" onclick="event.stopPropagation(); toggleCampoExtra({{ mb.id }})" title="Adicionar valor extra">+</button>
-                                </div>
-                                <div id="box-extra-{{ mb.id }}" class="mt-1 {% if not tem_extra %}d-none{% endif %}">
-                                    <input type="number" step="0.01" min="0" name="extra_{{ mb.id }}"
-                                           class="form-control form-control-sm input-moeda mx-auto campo-calculo campo-extra"
-                                           placeholder="Extra R$"
-                                           value="{{ '%.2f'|format(item.extra) if tem_extra else '' }}">
+                            <td class="text-center dado-sensivel">
+                                <div class="d-inline-block text-start">
+                                    <div class="d-flex align-items-center gap-1">
+                                        <select name="encostada_{{ mb.id }}" class="form-select form-select-sm campo-calculo campo-encostada" style="width: 118px;">
+                                            <option value="{{ valor_encostada_padrao }}" {% if item.encostada and item.encostada > 0 %}selected{% endif %}>
+                                                Sim (R$ {{ "%.2f"|format(valor_encostada_padrao)|replace('.', ',') }})
+                                            </option>
+                                            <option value="0" {% if not item.encostada or item.encostada == 0 %}selected{% endif %}>
+                                                Não (R$ 0,00)
+                                            </option>
+                                        </select>
+                                        <button type="button" class="btn btn-outline-secondary btn-sm px-1 no-print" onclick="event.stopPropagation(); toggleExtra({{ mb.id }})" title="Adicionar valor extra">+</button>
+                                    </div>
+                                    <div id="box-extra-{{ mb.id }}" class="mt-1 {% if not tem_extra %}d-none{% endif %}">
+                                        <input type="number" step="0.01" min="0" name="extra_{{ mb.id }}"
+                                            class="form-control form-control-sm input-moeda campo-calculo campo-extra text-start"
+                                            style="width: 118px;"
+                                            placeholder="Extra R$"
+                                            value="{{ '%.2f'|format(item.extra) if tem_extra else '' }}">
+                                    </div>
                                 </div>
                             </td>
 
@@ -418,7 +423,7 @@
 
                             <!-- SALDO FINAL AUTOMÁTICO (LOJA DEVE / MOTOBOY DEVE) -->
                             <td class="text-center dado-sensivel">
-                                <span class="badge bg-secondary-subtle text-secondary-emphasis border display-novo-haver">
+                                <span class="badge bg-secondary-subtle text-secondary-emphasis border display-novo-haver" style="font-size: 0.78rem;">
                                     Quitado
                                 </span>
                             </td>
@@ -430,7 +435,7 @@
                                         <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2"
                                                 onclick="event.stopPropagation(); sincronizarMotoboyPDV({{ mb.id }}, this)"
                                                 title="Puxar entregas deste motoboy da {{ loja_atual.pdv_tipo }}">
-                                            <i class="bi bi-arrow-repeat"></i> PDV
+                                            <i class="bi bi-arrow-repeat"></i>
                                         </button>
                                     {% endif %}
                                     <button type="button" class="btn btn-outline-success btn-sm py-0 px-2"
