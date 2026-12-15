@@ -160,8 +160,6 @@ class EntregaTele(db.Model):
     valor_taxa = db.Column(db.Numeric(10, 2), nullable=False, default=0.00)
     distancia_km = db.Column(db.Float, nullable=True)
     bairro_ou_distancia = db.Column(db.String(100), nullable=True)
-
-    bairro_ou_distancia = db.Column(db.String(100), nullable=True)
     nome_entregador_externo = db.Column(db.String(100), nullable=True)
 
     # 'ATIVA' | 'CANCELADA_POS_SAIDA' (motoboy recebe) | 'CANCELADA' (ignorada)

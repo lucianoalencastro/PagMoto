@@ -1543,8 +1543,8 @@ class WebhookService:
             endereco_montado = " - ".join([p for p in partes if p])
 
         return {
-            "pedido_externo_id": data.get("order_id") or data.get("id") or payload.get("order_id"),
-            "numero_pedido": data.get("display_id") or data.get("order_number") or data.get("order_id") or data.get("id"),
+            "pedido_externo_id": data.get("order_id") or data.get("orderId") or data.get("id") or payload.get("order_id") or payload.get("orderId"),
+            "numero_pedido": data.get("display_id") or data.get("displayId") or data.get("order_number") or data.get("order_id") or data.get("orderId") or data.get("id"),
             "status": payload.get("event") or data.get("status") or payload.get("status") or "DESPACHADO",
             "valor_taxa": data.get("delivery_fee") or delivery.get("fee") or data.get("taxa_entrega") or 0,
             "motoboy_nome": courier.get("name") or data.get("courier_name") or data.get("entregador") or "",

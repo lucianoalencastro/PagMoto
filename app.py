@@ -1,4 +1,6 @@
 import os
+import hmac
+from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 from datetime import date, datetime, timedelta
 from flask import Flask, flash, redirect, render_template, request, session, Response, jsonify
 from sqlalchemy import text, inspect
@@ -669,6 +671,66 @@ def webhook_menuintegrado(token):
 def webhook_generico(token):
     payload = request.get_json(silent=True) or {}
     res, status_code = webhook_service.receber_webhook("GENERICO", token, payload)
+    return jsonify(res), status_code
+
+
+def _saipos_token_serializer():
+    return URLSafeTimedSerializer(app.secret_key, salt="saipos-open-delivery")
+
+
+@app.route("/oauth/token", methods=["POST"])
+def saipos_oauth_token():
+    dados = request.get_json(silent=True) or request.form.to_dict() or {}
+    client_id = (dados.get("client_id") or "").strip()
+    client_secret = (dados.get("client_secret") or "").strip()
+
+    esperado_id = os.getenv("SAIPOS_CLIENT_ID", "").strip()
+    esperado_secret = os.getenv("SAIPOS_CLIENT_SECRET", "").strip()
+
+    if not esperado_id or not esperado_secret:
+        return jsonify({"error": "server_not_configured"}), 500
+
+    if not (
+        hmac.compare_digest(client_id, esperado_id)
+        and hmac.compare_digest(client_secret, esperado_secret)
+    ):
+        return jsonify({"error": "invalid_client"}), 401
+
+    token = _saipos_token_serializer().dumps({"client_id": client_id})
+    return jsonify({
+        "access_token": token,
+        "token_type": "Bearer",
+        "expires_in": 3600,
+    }), 200
+
+
+@app.route("/v1/logistics/delivery", methods=["POST"])
+def saipos_logistics_delivery():
+    auth = request.headers.get("Authorization", "")
+    if not auth.startswith("Bearer "):
+        return jsonify({"error": "unauthorized"}), 401
+
+    bearer = auth.split(" ", 1)[1].strip()
+    try:
+        _saipos_token_serializer().loads(bearer, max_age=3600)
+    except (BadSignature, SignatureExpired):
+        return jsonify({"error": "invalid_token"}), 401
+
+    payload = request.get_json(silent=True) or {}
+    merchant_id = str(
+        payload.get("merchantId")
+        or (payload.get("merchant") or {}).get("id")
+        or ""
+    ).strip()
+
+    if not merchant_id:
+        return jsonify({"error": "missing_merchant_id"}), 400
+
+    loja = Loja.query.filter_by(pdv_id_loja=merchant_id, ativo=True).first()
+    if not loja or not loja.api_token_webhook:
+        return jsonify({"error": "merchant_not_found"}), 404
+
+    res, status_code = webhook_service.receber_webhook("SAIPOS", loja.api_token_webhook, payload)
     return jsonify(res), status_code
 
 
