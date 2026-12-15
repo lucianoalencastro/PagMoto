@@ -1339,13 +1339,23 @@ class WebhookService:
             return Decimal("0.00")
 
     def _resolver_motoboy(self, loja_id: int, nome_ou_codigo: str):
-        motoboys = Motoboy.query.filter_by(loja_id=loja_id, ativo=True).all()
+        motoboys = (
+            Motoboy.query
+            .filter_by(loja_id=loja_id, ativo=True)
+            .order_by(Motoboy.id.asc())
+            .all()
+        )
         if not motoboys:
             return None
-        if not nome_ou_codigo:
-            return motoboys[0] if len(motoboys) == 1 else None
 
-        return self.repo.localizar_motoboy_loja(loja_id, nome_ou_codigo)
+        if nome_ou_codigo:
+            encontrado = self.repo.localizar_motoboy_loja(loja_id, nome_ou_codigo)
+            if encontrado:
+                return encontrado
+
+        # Garante que EntregaTele e RascunhoRecebimentoDinheiro sempre nasçam vinculados
+        # mesmo quando a API de Logística envia o pedido sem o campo courier.
+        return motoboys[0]
 
     def _turno_atual(self, loja: Loja) -> str:
         if not loja.trabalha_turnos:
@@ -1529,22 +1539,42 @@ class WebhookService:
         if not isinstance(coords, dict):
             coords = {}
 
-        courier = data.get("courier") or delivery.get("courier") or {}
+        courier = (
+            data.get("courier")
+            or delivery.get("courier")
+            or data.get("deliveryMan")
+            or data.get("driver")
+            or {}
+        )
         if not isinstance(courier, dict):
             courier = {"name": str(courier)} if courier else {}
 
+        metadata = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+        motoboy_nome = (
+            courier.get("name")
+            or courier.get("id")
+            or courier.get("externalId")
+            or data.get("courier_name")
+            or data.get("courierName")
+            or data.get("entregador")
+            or metadata.get("courierName")
+            or metadata.get("entregador")
+            or ""
+        )
+
         payments_raw = data.get("payments") if data.get("payments") is not None else payload.get("payments")
+        payments = []
         if isinstance(payments_raw, dict):
-            if isinstance(payments_raw.get("methods"), list):
-                payments = payments_raw["methods"]
-            else:
+            for chave in ("methods", "offlineMethod", "offlineMethods", "onlineMethod", "onlineMethods"):
+                lista = payments_raw.get(chave)
+                if isinstance(lista, list):
+                    payments.extend(lista)
+            if not payments:
                 payments = [payments_raw]
         elif isinstance(payments_raw, list):
             payments = payments_raw
         elif isinstance(payments_raw, str):
             payments = [payments_raw]
-        else:
-            payments = []
 
         pagamento_dinheiro = False
         valor_dinheiro = Decimal("0.00")
@@ -1554,6 +1584,7 @@ class WebhookService:
                 bruto = (
                     (payments_raw.get("pending") if isinstance(payments_raw, dict) else None)
                     or data.get("total_amount")
+                    or (data.get("totalOrderPrice") or {}).get("value")
                     or data.get("total")
                     or payload.get("orderAmount")
                 )
@@ -1565,7 +1596,11 @@ class WebhookService:
                     or pg.get("description")
                     or ""
                 ).upper()
-                bruto = pg.get("amount") or pg.get("value") or data.get("total_amount")
+                bruto = pg.get("amount") if pg.get("amount") is not None else pg.get("value")
+                if isinstance(bruto, dict):
+                    bruto = bruto.get("value")
+                if bruto is None:
+                    bruto = data.get("total_amount") or (data.get("totalOrderPrice") or {}).get("value")
             else:
                 continue
 
@@ -1573,9 +1608,16 @@ class WebhookService:
                 pagamento_dinheiro = True
                 valor_dinheiro += self._to_decimal(bruto)
 
+        taxa_raw = data.get("orderDeliveryFee")
+        valor_taxa = (
+            taxa_raw.get("value")
+            if isinstance(taxa_raw, dict)
+            else (data.get("delivery_fee") or delivery.get("fee") or data.get("taxa_entrega") or 0)
+        )
+
         rua = delivery.get("street") or delivery.get("streetName") or data.get("street") or ""
         numero = delivery.get("number") or delivery.get("streetNumber") or data.get("number") or ""
-        bairro = delivery.get("neighborhood") or data.get("neighborhood") or ""
+        bairro = delivery.get("district") or delivery.get("neighborhood") or data.get("neighborhood") or ""
         cidade = delivery.get("city") or data.get("city") or ""
         uf = delivery.get("state") or data.get("state") or ""
         endereco_montado = delivery.get("formatted_address") or delivery.get("formattedAddress") or ""
@@ -1585,10 +1627,19 @@ class WebhookService:
 
         return {
             "pedido_externo_id": data.get("order_id") or data.get("orderId") or data.get("id") or payload.get("order_id") or payload.get("orderId"),
-            "numero_pedido": data.get("display_id") or data.get("displayId") or data.get("order_number") or data.get("order_id") or data.get("orderId") or data.get("id"),
+            "numero_pedido": (
+                data.get("orderDisplayId")
+                or payload.get("orderDisplayId")
+                or data.get("display_id")
+                or data.get("displayId")
+                or data.get("order_number")
+                or data.get("order_id")
+                or data.get("orderId")
+                or data.get("id")
+            ),
             "status": payload.get("event") or data.get("status") or payload.get("status") or "DESPACHADO",
-            "valor_taxa": data.get("delivery_fee") or delivery.get("fee") or data.get("taxa_entrega") or 0,
-            "motoboy_nome": courier.get("name") or data.get("courier_name") or data.get("entregador") or "",
+            "valor_taxa": valor_taxa or 0,
+            "motoboy_nome": str(motoboy_nome).strip(),
             "bairro": bairro,
             "pagamento_dinheiro": pagamento_dinheiro,
             "valor_dinheiro": valor_dinheiro,
@@ -1596,6 +1647,7 @@ class WebhookService:
             "lon": coords.get("longitude") or coords.get("lng") or delivery.get("longitude") or data.get("longitude"),
             "endereco_cliente": endereco_montado,
         }
+
 
     def adaptar_payload_anotaai(self, payload: dict) -> dict:
         order = payload.get("order") if isinstance(payload.get("order"), dict) else payload
