@@ -740,6 +740,7 @@ def _saipos_token_serializer():
 
 
 @app.route("/oauth/token", methods=["POST"])
+@app.route("/v1/logistics/delivery/oauth/token", methods=["POST"])
 @limiter.limit("20 per minute", methods=["POST"])
 @csrf.exempt
 def saipos_oauth_token():
@@ -768,6 +769,7 @@ def saipos_oauth_token():
 
 
 @app.route("/v1/logistics/delivery", methods=["POST"])
+@app.route("/v1/logistics/delivery/v1/logistics/delivery", methods=["POST"])
 @csrf.exempt
 def saipos_logistics_delivery():
     auth = request.headers.get("Authorization", "")
