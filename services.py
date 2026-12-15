@@ -1520,17 +1520,58 @@ class WebhookService:
     def adaptar_payload_saipos(self, payload: dict) -> dict:
         data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
         delivery = data.get("delivery") or data.get("deliveryAddress") or data.get("delivery_address") or {}
+        if not isinstance(delivery, dict):
+            delivery = {}
+        if isinstance(delivery.get("deliveryAddress"), dict):
+            delivery = {**delivery, **delivery["deliveryAddress"]}
+
         coords = delivery.get("coordinates") or data.get("coordinates") or {}
+        if not isinstance(coords, dict):
+            coords = {}
+
         courier = data.get("courier") or delivery.get("courier") or {}
-        payments = data.get("payments") or []
+        if not isinstance(courier, dict):
+            courier = {"name": str(courier)} if courier else {}
+
+        payments_raw = data.get("payments") if data.get("payments") is not None else payload.get("payments")
+        if isinstance(payments_raw, dict):
+            if isinstance(payments_raw.get("methods"), list):
+                payments = payments_raw["methods"]
+            else:
+                payments = [payments_raw]
+        elif isinstance(payments_raw, list):
+            payments = payments_raw
+        elif isinstance(payments_raw, str):
+            payments = [payments_raw]
+        else:
+            payments = []
 
         pagamento_dinheiro = False
         valor_dinheiro = Decimal("0.00")
         for pg in payments:
-            tipo = str(pg.get("type") or pg.get("method") or pg.get("description") or "").upper()
+            if isinstance(pg, str):
+                tipo = pg.upper()
+                bruto = (
+                    (payments_raw.get("pending") if isinstance(payments_raw, dict) else None)
+                    or data.get("total_amount")
+                    or data.get("total")
+                    or payload.get("orderAmount")
+                )
+            elif isinstance(pg, dict):
+                tipo = str(
+                    pg.get("type")
+                    or pg.get("method")
+                    or pg.get("code")
+                    or pg.get("description")
+                    or ""
+                ).upper()
+                bruto = pg.get("amount") or pg.get("value") or data.get("total_amount")
+            else:
+                continue
+
             if "DINHEIRO" in tipo or "CASH" in tipo or "MONEY" in tipo:
                 pagamento_dinheiro = True
-                valor_dinheiro += self._to_decimal(pg.get("amount") or pg.get("value") or data.get("total_amount"))
+                valor_dinheiro += self._to_decimal(bruto)
 
         rua = delivery.get("street") or delivery.get("streetName") or data.get("street") or ""
         numero = delivery.get("number") or delivery.get("streetNumber") or data.get("number") or ""
