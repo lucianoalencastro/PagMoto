@@ -803,6 +803,8 @@ def saipos_logistics_delivery():
 
     res, status_code = webhook_service.receber_webhook("SAIPOS", loja.api_token_webhook, payload)
     if status_code in (200, 201):
+        import uuid
+
         data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
         order_id = str(
             data.get("orderId")
@@ -811,14 +813,39 @@ def saipos_logistics_delivery():
             or payload.get("order_id")
             or data.get("id")
             or payload.get("id")
-            or f"pagmoto-{merchant_id}"
+            or uuid.uuid4()
         )
+        display_id = str(
+            data.get("orderDisplayId")
+            or payload.get("orderDisplayId")
+            or data.get("displayId")
+            or order_id
+        )
+        merchant_obj = (
+            data.get("merchant")
+            if isinstance(data.get("merchant"), dict)
+            else {"id": merchant_id, "name": loja.nome}
+        )
+        customer_name = str(
+            data.get("customerName")
+            or payload.get("customerName")
+            or "Cliente"
+        )
+        delivery_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"pagmoto:{merchant_id}:{order_id}"))
+
         return jsonify({
-            **(res if isinstance(res, dict) else {}),
-            "id": order_id,
+            "deliveryId": delivery_id,
             "orderId": order_id,
-            "merchantId": merchant_id,
-            "status": "ACCEPTED",
+            "orderDisplayId": display_id,
+            "merchant": merchant_obj,
+            "customerName": customer_name,
+            "events": [
+                {
+                    "eventId": str(uuid.uuid4()),
+                    "eventType": "ACCEPTED",
+                    "createdAt": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+                }
+            ],
         }), 200
 
     return jsonify(res), status_code
