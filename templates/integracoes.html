@@ -24,7 +24,7 @@
                     <form action="/configuracoes/integracao" method="POST">
                         <div class="mb-3">
                             <label class="form-label small fw-semibold">Plataforma / PDV</label>
-                            <select name="pdv_tipo" class="form-select">
+                            <select name="pdv_tipo" id="pdvTipoSelect" class="form-select">
                                 <option value="MANUAL" {% if loja.pdv_tipo == 'MANUAL' %}selected{% endif %}>Manual / Sem Integração</option>
                                 <option value="SAIPOS" {% if loja.pdv_tipo == 'SAIPOS' %}selected{% endif %}>Saipos</option>
                                 <option value="ANOTAAI" {% if loja.pdv_tipo == 'ANOTAAI' %}selected{% endif %}>Anota AI</option>
@@ -70,6 +70,55 @@
                     </form>
                 </div>
                 <div class="card-body">
+                    {% if saipos_client_id and saipos_client_secret %}
+                    <div id="saiposCredenciaisBox" class="border rounded p-3 mb-4 bg-body-tertiary {% if loja.pdv_tipo != 'SAIPOS' %}d-none{% endif %}">
+                        <div class="fw-semibold small mb-2">Credenciais Logística Saipos (Open Delivery)</div>
+
+                        <div class="mb-2">
+                            <label class="form-label small fw-semibold mb-1">Client ID</label>
+                            <div class="input-group input-group-sm">
+                                <input type="text" class="form-control font-monospace" value="{{ saipos_client_id }}" readonly id="saipos-client-id">
+                                <button class="btn btn-outline-secondary" type="button" onclick="copiarWebhook('saipos-client-id', this)">
+                                    <i class="bi bi-clipboard"></i> Copiar
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="mb-2">
+                            <label class="form-label small fw-semibold mb-1">Client Secret</label>
+                            <div class="input-group input-group-sm">
+                                <input type="password" class="form-control font-monospace" value="{{ saipos_client_secret }}" readonly id="saipos-client-secret">
+                                <button class="btn btn-outline-secondary" type="button" onclick="alternarVisibilidade('saipos-client-secret', this)" title="Mostrar ou ocultar">
+                                    <i class="bi bi-eye"></i>
+                                </button>
+                                <button class="btn btn-outline-secondary" type="button" onclick="copiarWebhook('saipos-client-secret', this)">
+                                    <i class="bi bi-clipboard"></i> Copiar
+                                </button>
+                            </div>
+                        </div>
+
+                        <button
+                            class="btn btn-link btn-sm p-0 mt-1 text-decoration-none fw-semibold"
+                            type="button"
+                            data-bs-toggle="collapse"
+                            data-bs-target="#passoAPassoSaipos"
+                            aria-expanded="false"
+                            aria-controls="passoAPassoSaipos"
+                        >
+                            <i class="bi bi-question-circle me-1"></i>Como ativar na Saipos (4 passos)
+                        </button>
+
+                        <div class="collapse mt-2" id="passoAPassoSaipos">
+                            <ol class="small text-muted ps-3 mb-0">
+                                <li class="mb-1">Na Saipos, abra <strong>Opções da loja &gt; Entregadores</strong> e ative <strong>Usar serviço de entrega</strong> selecionando <strong>PagMoto</strong>.</li>
+                                <li class="mb-1">Cole o <strong>Client ID</strong> e o <strong>Client Secret</strong> acima e clique em <strong>Validar integração</strong>.</li>
+                                <li class="mb-1">Copie o <strong>Merchant ID</strong> exibido na Saipos, cole em <strong>ID da Loja no PDV</strong> e salve (deixe <strong>Token / Chave de API</strong> em branco).</li>
+                                <li>Em <strong>Opções da loja &gt; Status de venda</strong>, defina o status de saída com o tipo <strong>Parceiro de Logística - Solicitar Entregas</strong>.</li>
+                            </ol>
+                        </div>
+                    </div>
+                    {% endif %}
+
                     <p class="text-muted small mb-3">
                         Copie a URL correspondente ao seu sistema e cole na configuração de Webhooks (eventos de pedido despachado/entregue):
                     </p>
@@ -112,6 +161,22 @@
                 btn.innerHTML = orig;
                 btn.classList.replace('btn-success', 'btn-outline-secondary');
             }, 2000);
+        });
+    }
+
+    function alternarVisibilidade(inputId, btn) {
+        const input = document.getElementById(inputId);
+        if (!input) return;
+        const oculto = input.type === 'password';
+        input.type = oculto ? 'text' : 'password';
+        btn.innerHTML = oculto ? '<i class="bi bi-eye-slash"></i>' : '<i class="bi bi-eye"></i>';
+    }
+
+    const pdvSelect = document.getElementById('pdvTipoSelect');
+    const saiposBox = document.getElementById('saiposCredenciaisBox');
+    if (pdvSelect && saiposBox) {
+        pdvSelect.addEventListener('change', () => {
+            saiposBox.classList.toggle('d-none', pdvSelect.value !== 'SAIPOS');
         });
     }
 </script>

@@ -815,37 +815,16 @@ def saipos_logistics_delivery():
             or payload.get("id")
             or uuid.uuid4()
         )
-        display_id = str(
-            data.get("orderDisplayId")
-            or payload.get("orderDisplayId")
-            or data.get("displayId")
-            or order_id
-        )
-        merchant_obj = (
-            data.get("merchant")
-            if isinstance(data.get("merchant"), dict)
-            else {"id": merchant_id, "name": loja.nome}
-        )
-        customer_name = str(
-            data.get("customerName")
-            or payload.get("customerName")
-            or "Cliente"
-        )
+        
         delivery_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"pagmoto:{merchant_id}:{order_id}"))
 
         return jsonify({
             "deliveryId": delivery_id,
-            "orderId": order_id,
-            "orderDisplayId": display_id,
-            "merchant": merchant_obj,
-            "customerName": customer_name,
-            "events": [
-                {
-                    "eventId": str(uuid.uuid4()),
-                    "eventType": "ACCEPTED",
-                    "createdAt": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
-                }
-            ],
+            "event": "PENDING",
+            "completion": {
+                "pickupLimit": 15,
+                "deliveryLimit": 45,
+            },
         }), 200
 
     return jsonify(res), status_code
