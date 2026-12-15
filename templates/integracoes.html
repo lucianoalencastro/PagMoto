@@ -58,9 +58,61 @@
             </div>
         </div>
 
-        <!-- URLs de Webhook -->
+        <!-- Coluna Direita: Credenciais Saipos acima + URLs de Webhook abaixo -->
         <div class="col-lg-7">
-            <div class="card border-0 shadow-sm h-100">
+            {% if saipos_client_id and saipos_client_secret %}
+            <div id="saiposCredenciaisBox" class="card border-0 shadow-sm mb-4 {% if loja.pdv_tipo != 'SAIPOS' %}d-none{% endif %}">
+                <div class="card-header bg-transparent py-3">
+                    <h6 class="fw-bold mb-0"><i class="bi bi-key me-2"></i>Credenciais Logística Saipos (Open Delivery)</h6>
+                </div>
+                <div class="card-body">
+                    <div class="mb-2">
+                        <label class="form-label small fw-semibold mb-1">Client ID</label>
+                        <div class="input-group input-group-sm">
+                            <input type="text" class="form-control font-monospace" value="{{ saipos_client_id }}" readonly id="saipos-client-id">
+                            <button class="btn btn-outline-secondary" type="button" onclick="copiarWebhook('saipos-client-id', this)">
+                                <i class="bi bi-clipboard"></i> Copiar
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="mb-2">
+                        <label class="form-label small fw-semibold mb-1">Client Secret</label>
+                        <div class="input-group input-group-sm">
+                            <input type="password" class="form-control font-monospace" value="{{ saipos_client_secret }}" readonly id="saipos-client-secret">
+                            <button class="btn btn-outline-secondary" type="button" onclick="alternarVisibilidade('saipos-client-secret', this)" title="Mostrar ou ocultar">
+                                <i class="bi bi-eye"></i>
+                            </button>
+                            <button class="btn btn-outline-secondary" type="button" onclick="copiarWebhook('saipos-client-secret', this)">
+                                <i class="bi bi-clipboard"></i> Copiar
+                            </button>
+                        </div>
+                    </div>
+
+                    <button
+                        class="btn btn-link btn-sm p-0 mt-1 text-decoration-none fw-semibold"
+                        type="button"
+                        data-bs-toggle="collapse"
+                        data-bs-target="#passoAPassoSaipos"
+                        aria-expanded="false"
+                        aria-controls="passoAPassoSaipos"
+                    >
+                        <i class="bi bi-question-circle me-1"></i>Como ativar na Saipos (4 passos)
+                    </button>
+
+                    <div class="collapse mt-2" id="passoAPassoSaipos">
+                        <ol class="small text-muted ps-3 mb-0">
+                            <li class="mb-1">Na Saipos, abra <strong>Opções da loja &gt; Entregadores</strong> e ative <strong>Usar serviço de entrega</strong> selecionando <strong>PagMoto</strong>.</li>
+                            <li class="mb-1">Cole o <strong>Client ID</strong> e o <strong>Client Secret</strong> acima e clique em <strong>Validar integração</strong>.</li>
+                            <li class="mb-1">Copie o <strong>Merchant ID</strong> exibido na Saipos, cole em <strong>"ID da Loja no PDV"</strong> aqui no card à esquerda (ou acima, no celular) e clique em <strong>Salvar Integração</strong>. (Deixe <strong>"Token / Chave de API"</strong> em branco.)</li>
+                            <li>Em <strong>Opções da loja &gt; Status de venda</strong>, defina o status de saída com o tipo <strong>Parceiro de Logística - Solicitar Entregas</strong>.</li>
+                        </ol>
+                    </div>
+                </div>
+            </div>
+            {% endif %}
+
+            <div class="card border-0 shadow-sm">
                 <div class="card-header bg-transparent py-3 d-flex justify-content-between align-items-center">
                     <h6 class="fw-bold mb-0"><i class="bi bi-link-45deg me-2"></i>URLs de Webhook da Loja</h6>
                     <form action="/configuracoes/integracao/novo-token" method="POST" onsubmit="return confirm('Gerar um novo token invalidará as URLs antigas. Continuar?');">
@@ -70,55 +122,6 @@
                     </form>
                 </div>
                 <div class="card-body">
-                    {% if saipos_client_id and saipos_client_secret %}
-                    <div id="saiposCredenciaisBox" class="border rounded p-3 mb-4 bg-body-tertiary {% if loja.pdv_tipo != 'SAIPOS' %}d-none{% endif %}">
-                        <div class="fw-semibold small mb-2">Credenciais Logística Saipos (Open Delivery)</div>
-
-                        <div class="mb-2">
-                            <label class="form-label small fw-semibold mb-1">Client ID</label>
-                            <div class="input-group input-group-sm">
-                                <input type="text" class="form-control font-monospace" value="{{ saipos_client_id }}" readonly id="saipos-client-id">
-                                <button class="btn btn-outline-secondary" type="button" onclick="copiarWebhook('saipos-client-id', this)">
-                                    <i class="bi bi-clipboard"></i> Copiar
-                                </button>
-                            </div>
-                        </div>
-
-                        <div class="mb-2">
-                            <label class="form-label small fw-semibold mb-1">Client Secret</label>
-                            <div class="input-group input-group-sm">
-                                <input type="password" class="form-control font-monospace" value="{{ saipos_client_secret }}" readonly id="saipos-client-secret">
-                                <button class="btn btn-outline-secondary" type="button" onclick="alternarVisibilidade('saipos-client-secret', this)" title="Mostrar ou ocultar">
-                                    <i class="bi bi-eye"></i>
-                                </button>
-                                <button class="btn btn-outline-secondary" type="button" onclick="copiarWebhook('saipos-client-secret', this)">
-                                    <i class="bi bi-clipboard"></i> Copiar
-                                </button>
-                            </div>
-                        </div>
-
-                        <button
-                            class="btn btn-link btn-sm p-0 mt-1 text-decoration-none fw-semibold"
-                            type="button"
-                            data-bs-toggle="collapse"
-                            data-bs-target="#passoAPassoSaipos"
-                            aria-expanded="false"
-                            aria-controls="passoAPassoSaipos"
-                        >
-                            <i class="bi bi-question-circle me-1"></i>Como ativar na Saipos (4 passos)
-                        </button>
-
-                        <div class="collapse mt-2" id="passoAPassoSaipos">
-                            <ol class="small text-muted ps-3 mb-0">
-                                <li class="mb-1">Na Saipos, abra <strong>Opções da loja &gt; Entregadores</strong> e ative <strong>Usar serviço de entrega</strong> selecionando <strong>PagMoto</strong>.</li>
-                                <li class="mb-1">Cole o <strong>Client ID</strong> e o <strong>Client Secret</strong> acima e clique em <strong>Validar integração</strong>.</li>
-                                <li class="mb-1">Copie o <strong>Merchant ID</strong> exibido na Saipos, cole em <strong>ID da Loja no PDV</strong> e salve (deixe <strong>Token / Chave de API</strong> em branco).</li>
-                                <li>Em <strong>Opções da loja &gt; Status de venda</strong>, defina o status de saída com o tipo <strong>Parceiro de Logística - Solicitar Entregas</strong>.</li>
-                            </ol>
-                        </div>
-                    </div>
-                    {% endif %}
-
                     <p class="text-muted small mb-3">
                         Copie a URL correspondente ao seu sistema e cole na configuração de Webhooks (eventos de pedido despachado/entregue):
                     </p>
