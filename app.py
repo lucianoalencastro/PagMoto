@@ -1,5 +1,6 @@
 import os
 import hmac
+import json
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 from datetime import date, datetime, timedelta
 from flask import Flask, flash, redirect, render_template, request, session, Response, jsonify
@@ -783,9 +784,13 @@ def saipos_logistics_delivery():
         return jsonify({"error": "invalid_token"}), 401
 
     payload = request.get_json(silent=True) or {}
+    app.logger.warning("SAIPOS_RAW_PAYLOAD=%s", json.dumps(payload, ensure_ascii=False))
+
     merchant_id = str(
         payload.get("merchantId")
+        or payload.get("merchant_id")
         or (payload.get("merchant") or {}).get("id")
+        or (payload.get("data") or {}).get("merchantId")
         or ""
     ).strip()
 
@@ -797,6 +802,25 @@ def saipos_logistics_delivery():
         return jsonify({"error": "merchant_not_found"}), 404
 
     res, status_code = webhook_service.receber_webhook("SAIPOS", loja.api_token_webhook, payload)
+    if status_code in (200, 201):
+        data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+        order_id = str(
+            data.get("orderId")
+            or data.get("order_id")
+            or payload.get("orderId")
+            or payload.get("order_id")
+            or data.get("id")
+            or payload.get("id")
+            or f"pagmoto-{merchant_id}"
+        )
+        return jsonify({
+            **(res if isinstance(res, dict) else {}),
+            "id": order_id,
+            "orderId": order_id,
+            "merchantId": merchant_id,
+            "status": "ACCEPTED",
+        }), 200
+
     return jsonify(res), status_code
 
 
