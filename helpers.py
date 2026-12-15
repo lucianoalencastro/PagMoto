@@ -1,7 +1,7 @@
 from functools import wraps
 from datetime import date, timedelta
-from flask import redirect, session
-from models import Loja
+from flask import flash, redirect, session
+from models import Loja, Usuario
 from decimal import Decimal, InvalidOperation
 
 
@@ -48,6 +48,34 @@ def loja_required(f):
         return f(*args, **kwargs)
 
     return decorated_function
+
+
+def admin_required(f):
+    """
+    Garante que o usuário está logado, com loja válida e cargo ADMIN.
+    """
+
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        if session.get("user_id") is None:
+            return redirect("/login")
+
+        loja_id = session.get("loja_id")
+        if loja_id is None:
+            return redirect("/selecionar-loja")
+
+        usuario = Usuario.query.get(session["user_id"])
+        if not usuario or not getattr(usuario, "ativo", True):
+            return redirect("/login")
+
+        if getattr(usuario, "cargo", "ADMIN") != "ADMIN":
+            flash("Acesso restrito ao administrador da loja.", "warning")
+            return redirect("/")
+
+        return f(*args, **kwargs)
+
+    return decorated_function
+
 
 
 def parse_decimal(valor_str) -> Decimal:

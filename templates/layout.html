@@ -3,6 +3,7 @@
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="initial-scale=1, width=device-width">
+        <meta name="csrf-token" content="{{ csrf_token() }}">
 
         <link rel="shortcut icon" href="{{ url_for('static', filename='images/Logopagmotoicon.png') }}?v=6" type="image/png">
         <link rel="icon" href="{{ url_for('static', filename='images/Logopagmotoicon.png') }}?v=6" type="image/png" sizes="any">
@@ -237,8 +238,8 @@
             </div>
         </footer>
 
-        <!-- Script do Switch Sol / Meia-Lua e Troca Automática da Logo -->
         <script>
+            // Script do Switch Sol / Meia-Lua e Troca Automática da Logo
             (function () {
                 const htmlEl = document.documentElement;
                 const toggleBtn = document.getElementById("themeToggleBtn");
@@ -266,6 +267,41 @@
                         aplicarTema(atual === "dark" ? "light" : "dark");
                     });
                 }
+            })();
+
+            // Proteção CSRF automática para formulários POST e requisições fetch
+            (function () {
+                const meta = document.querySelector('meta[name="csrf-token"]');
+                if (!meta) return;
+                const token = meta.getAttribute("content");
+
+                function anexarTokenForms() {
+                    document.querySelectorAll('form').forEach((form) => {
+                        const metodo = (form.getAttribute("method") || "GET").toUpperCase();
+                        if (metodo === "GET" || form.querySelector('input[name="csrf_token"]')) return;
+                        const input = document.createElement("input");
+                        input.type = "hidden";
+                        input.name = "csrf_token";
+                        input.value = token;
+                        form.appendChild(input);
+                    });
+                }
+
+                document.addEventListener("DOMContentLoaded", anexarTokenForms);
+                document.addEventListener("submit", anexarTokenForms, true);
+
+                const fetchOriginal = window.fetch;
+                window.fetch = function (resource, init = {}) {
+                    const url = typeof resource === "string" ? resource : (resource && resource.url) || "";
+                    const mesmaOrigem = !/^https?:\/\//i.test(url) || url.startsWith(window.location.origin);
+                    const metodo = (init.method || "GET").toUpperCase();
+                    if (mesmaOrigem && !["GET", "HEAD", "OPTIONS", "TRACE"].includes(metodo)) {
+                        const headers = new Headers(init.headers || {});
+                        if (!headers.has("X-CSRFToken")) headers.set("X-CSRFToken", token);
+                        init = { ...init, headers };
+                    }
+                    return fetchOriginal.call(this, resource, init);
+                };
             })();
         </script>
 

@@ -40,7 +40,13 @@
 
                         <div class="mb-3">
                             <label class="form-label small fw-semibold">Token / Chave de API</label>
-                            <input type="password" name="pdv_token_api" class="form-control" value="{{ loja.pdv_token_api or '' }}" placeholder="Cole o token de integração">
+                            <input
+                                type="password"
+                                class="form-control"
+                                name="pdv_token_api"
+                                value=""
+                                autocomplete="new-password"
+                                placeholder="{{ 'Token salvo (deixe em branco para manter)' if loja.pdv_token_api else 'Cole o token da API do PDV (se exigido)' }}">
                             <div class="form-text small">Opcional se utilizar apenas recebimento via Webhook abaixo.</div>
                         </div>
 

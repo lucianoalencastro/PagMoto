@@ -3,9 +3,13 @@ import hmac
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 from datetime import date, datetime, timedelta
 from flask import Flask, flash, redirect, render_template, request, session, Response, jsonify
+from werkzeug.middleware.proxy_fix import ProxyFix
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
+from flask_wtf.csrf import CSRFProtect, CSRFError
 from sqlalchemy import text, inspect
 from models import db, Usuario, Loja
-from helpers import login_required, loja_required
+from helpers import login_required, loja_required, admin_required
 from services import (
     AuthService,
     FechamentoService,
@@ -23,9 +27,48 @@ historico_service = HistoricoService()
 webhook_service = WebhookService()
 
 app = Flask(__name__)
-app.secret_key = os.getenv("SECRET_KEY", "chave-secreta-dev-pagmoto")
+em_producao = bool(os.getenv("RENDER")) or os.getenv("FLASK_ENV") == "production"
+
+secret_key = os.getenv("SECRET_KEY", "").strip()
+if em_producao and not secret_key:
+    raise RuntimeError("SECRET_KEY precisa estar definida em produção.")
+
+app.secret_key = secret_key or "chave-secreta-dev-pagmoto"
 app.config["SESSION_PERMANENT"] = True
 app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=10)
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_SECURE"] = em_producao
+
+if em_producao:
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+
+limiter = Limiter(
+    key_func=get_remote_address,
+    app=app,
+    storage_uri=os.getenv("LIMITER_STORAGE_URI", "memory://"),
+    default_limits=[],
+)
+
+
+@app.errorhandler(429)
+def excesso_tentativas(_e):
+    if request.path.startswith("/api/") or request.path.startswith("/oauth/"):
+        return jsonify({"error": "too_many_requests", "message": "Muitas tentativas. Aguarde alguns instantes."}), 429
+    flash("Muitas tentativas seguidas. Aguarde 1 minuto e tente novamente.", "warning")
+    return redirect(request.path)
+
+
+csrf = CSRFProtect(app)
+
+
+@app.errorhandler(CSRFError)
+def erro_csrf(_e):
+    if request.path.startswith("/api/"):
+        return jsonify({"ok": False, "error": "csrf_invalid", "message": "Sessão expirada. Recarregue a página."}), 400
+    flash("Sua sessão expirou ou o formulário ficou aberto por muito tempo. Tente novamente.", "warning")
+    return redirect(request.referrer or "/")
+
 
 database_url = os.getenv("DATABASE_URL", "sqlite:///pagmoto.db")
 if database_url.startswith("postgres://"):
@@ -286,6 +329,7 @@ def baixar_pdf_fechamento():
 # ==============================================================================
 
 @app.route("/register", methods=["GET", "POST"])
+@limiter.limit("5 per minute", methods=["POST"])
 def register():
     if request.method == "POST":
         result = auth_service.register(
@@ -307,6 +351,7 @@ def register():
 
 
 @app.route("/login", methods=["GET", "POST"])
+@limiter.limit("5 per minute", methods=["POST"])
 def login():
     session.clear()
 
@@ -373,6 +418,7 @@ def criar_nova_loja():
 
 
 @app.route("/esqueci-senha", methods=["GET", "POST"])
+@limiter.limit("3 per minute", methods=["POST"])
 def esqueci_senha():
     link_gerado = None
     if request.method == "POST":
@@ -387,6 +433,7 @@ def esqueci_senha():
 
 
 @app.route("/redefinir-senha/<string:token>", methods=["GET", "POST"])
+@limiter.limit("5 per minute", methods=["POST"])
 def redefinir_senha(token):
     if request.method == "POST":
         res = auth_service.redefinir_senha(
@@ -448,6 +495,7 @@ def minha_conta():
 
 @app.route("/assinatura")
 @loja_required
+@admin_required
 def assinatura():
     loja = Loja.query.get(session["loja_id"])
     return render_template("assinatura.html", loja=loja)
@@ -527,6 +575,7 @@ def app_motoboy(token):
 
 @app.route("/configuracoes", methods=["GET"])
 @loja_required
+@admin_required
 def configuracoes():
     dados = config_service.carregar_dados(session["loja_id"])
     return render_template("configuracoes.html", **dados)
@@ -534,6 +583,7 @@ def configuracoes():
 
 @app.route("/configuracoes/loja", methods=["POST"])
 @loja_required
+@admin_required
 def atualizar_loja():
     trabalha_turnos = request.form.get("trabalha_turnos") == "on"
     trabalha_madrugada = trabalha_turnos and (request.form.get("trabalha_madrugada") == "on")
@@ -555,6 +605,7 @@ def atualizar_loja():
 
 @app.route("/configuracoes/integracao", methods=["POST"])
 @loja_required
+@admin_required
 def atualizar_integracao_loja():
     res = config_service.salvar_integracao_pdv(
         loja_id=session["loja_id"],
@@ -568,6 +619,7 @@ def atualizar_integracao_loja():
 
 @app.route("/configuracoes/integracao/novo-token", methods=["POST"])
 @loja_required
+@admin_required
 def gerar_novo_token_webhook():
     res = config_service.regenerar_token_webhook(session["loja_id"])
     flash(res["message"], "success" if res["success"] else "danger")
@@ -576,6 +628,7 @@ def gerar_novo_token_webhook():
 
 @app.route("/integracoes", methods=["GET"])
 @loja_required
+@admin_required
 def integracoes():
     dados = config_service.carregar_dados_integracao(
         loja_id=session["loja_id"],
@@ -586,6 +639,7 @@ def integracoes():
 
 @app.route("/configuracoes/faixas", methods=["POST"])
 @loja_required
+@admin_required
 def adicionar_faixa():
     res = config_service.adicionar_faixa(
         loja_id=session["loja_id"],
@@ -599,6 +653,7 @@ def adicionar_faixa():
 
 @app.route("/configuracoes/faixas/<int:faixa_id>/editar", methods=["POST"])
 @loja_required
+@admin_required
 def editar_faixa(faixa_id):
     res = config_service.editar_faixa(
         loja_id=session["loja_id"],
@@ -613,6 +668,7 @@ def editar_faixa(faixa_id):
 
 @app.route("/configuracoes/faixas/<int:faixa_id>/toggle", methods=["POST"])
 @loja_required
+@admin_required
 def toggle_faixa(faixa_id):
     res = config_service.alternar_faixa(session["loja_id"], faixa_id)
     flash(res["message"], "success" if res["success"] else "danger")
@@ -640,6 +696,7 @@ def historico():
 # ==============================================================================
 
 @app.route("/api/webhook/saipos/<string:token>", methods=["POST"])
+@csrf.exempt
 def webhook_saipos(token):
     payload = request.get_json(silent=True) or {}
     res, status_code = webhook_service.receber_webhook("SAIPOS", token, payload)
@@ -647,6 +704,7 @@ def webhook_saipos(token):
 
 
 @app.route("/api/webhook/anotaai/<string:token>", methods=["POST"])
+@csrf.exempt
 def webhook_anotaai(token):
     payload = request.get_json(silent=True) or {}
     res, status_code = webhook_service.receber_webhook("ANOTAAI", token, payload)
@@ -654,6 +712,7 @@ def webhook_anotaai(token):
 
 
 @app.route("/api/webhook/cardapioweb/<string:token>", methods=["POST"])
+@csrf.exempt
 def webhook_cardapioweb(token):
     payload = request.get_json(silent=True) or {}
     res, status_code = webhook_service.receber_webhook("CARDAPIOWEB", token, payload)
@@ -661,6 +720,7 @@ def webhook_cardapioweb(token):
 
 
 @app.route("/api/webhook/menuintegrado/<string:token>", methods=["POST"])
+@csrf.exempt
 def webhook_menuintegrado(token):
     payload = request.get_json(silent=True) or {}
     res, status_code = webhook_service.receber_webhook("MENUINTEGRADO", token, payload)
@@ -668,6 +728,7 @@ def webhook_menuintegrado(token):
 
 
 @app.route("/api/webhook/entregas/<string:token>", methods=["POST"])
+@csrf.exempt
 def webhook_generico(token):
     payload = request.get_json(silent=True) or {}
     res, status_code = webhook_service.receber_webhook("GENERICO", token, payload)
@@ -679,6 +740,8 @@ def _saipos_token_serializer():
 
 
 @app.route("/oauth/token", methods=["POST"])
+@limiter.limit("20 per minute", methods=["POST"])
+@csrf.exempt
 def saipos_oauth_token():
     dados = request.get_json(silent=True) or request.form.to_dict() or {}
     client_id = (dados.get("client_id") or "").strip()
@@ -705,6 +768,7 @@ def saipos_oauth_token():
 
 
 @app.route("/v1/logistics/delivery", methods=["POST"])
+@csrf.exempt
 def saipos_logistics_delivery():
     auth = request.headers.get("Authorization", "")
     if not auth.startswith("Bearer "):
