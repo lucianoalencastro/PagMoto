@@ -635,7 +635,12 @@ def integracoes():
         loja_id=session["loja_id"],
         base_url=request.host_url.rstrip("/")
     )
-    return render_template("integracoes.html", **dados)
+    return render_template(
+        "integracoes.html",
+        **dados,
+        saipos_client_id=os.getenv("SAIPOS_CLIENT_ID", "").strip(),
+        saipos_client_secret=os.getenv("SAIPOS_CLIENT_SECRET", "").strip(),
+    )
 
 
 @app.route("/configuracoes/faixas", methods=["POST"])
