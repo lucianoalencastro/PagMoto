@@ -64,7 +64,7 @@ class AuthRepository:
         db.session.add(novo_usuario)
         db.session.flush()
 
-        vencimento_teste = date.today() + timedelta(days=15)
+        vencimento_teste = date.today() + timedelta(days=7)
 
         nova_loja = Loja(
             usuario_id=novo_usuario.id,
@@ -92,7 +92,7 @@ class AuthRepository:
         return novo_usuario, nova_loja
 
     def criar_nova_loja(self, usuario_id: int, nome_loja: str):
-        vencimento_teste = date.today() + timedelta(days=15)
+        vencimento_teste = date.today() + timedelta(days=7)
         nova_loja = Loja(
             usuario_id=usuario_id,
             nome=nome_loja.strip(),

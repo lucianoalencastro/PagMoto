@@ -21,7 +21,9 @@ from models import (
     RecebimentoDinheiro,
     RascunhoRecebimentoDinheiro,
     RascunhoPlanilha,
-    WebhookLog
+    WebhookLog,
+    PagamentoAssinatura,
+    Usuario
 )
 from repositories import (
     AuthRepository,
@@ -1724,4 +1726,155 @@ class WebhookService:
             "lon": payload.get("longitude") or payload.get("lon"),
             "endereco_cliente": payload.get("endereco_cliente") or payload.get("endereco") or "",
         }
+
+
+class PagamentoService:
+    PRECO_BASE = Decimal("89.90")
+    PRECO_LOJA_EXTRA = Decimal("39.90")
+
+    def calcular_mensalidade(self, usuario_id: int) -> dict:
+        lojas_ativas = (
+            Loja.query
+            .filter_by(usuario_id=usuario_id, ativo=True)
+            .order_by(Loja.id.asc())
+            .all()
+        )
+        qtd_lojas = max(len(lojas_ativas), 1)
+        extras = qtd_lojas - 1
+        total = (self.PRECO_BASE + (self.PRECO_LOJA_EXTRA * extras)).quantize(Decimal("0.01"))
+        return {
+            "lojas": lojas_ativas,
+            "qtd_lojas": qtd_lojas,
+            "extras": extras,
+            "total": total,
+        }
+
+    def criar_checkout_mensal(self, usuario_id: int, base_url: str) -> dict:
+        access_token = os.getenv("MP_ACCESS_TOKEN", "").strip()
+        if not access_token:
+            return {"success": False, "message": "Pagamento online ainda não configurado."}
+
+        usuario = Usuario.query.get(usuario_id)
+        if not usuario:
+            return {"success": False, "message": "Usuário não encontrado."}
+
+        resumo = self.calcular_mensalidade(usuario_id)
+        total_str = f"{resumo['total']:.2f}"
+
+        registro = PagamentoAssinatura(
+            usuario_id=usuario_id,
+            tipo="MENSAL",
+            qtd_lojas=resumo["qtd_lojas"],
+            valor_esperado=resumo["total"],
+            status="PENDENTE",
+        )
+        db.session.add(registro)
+        db.session.commit()
+
+        titulo = f"PagMoto Mensal ({resumo['qtd_lojas']} loja{'s' if resumo['qtd_lojas'] > 1 else ''})"
+        payload = json.dumps({
+            "type": "online",
+            "processing_mode": "manual",
+            "total_amount": total_str,
+            "external_reference": str(registro.id),
+            "payer": {"email": usuario.email},
+            "items": [
+                {
+                    "title": titulo,
+                    "unit_price": total_str,
+                    "quantity": 1,
+                }
+            ],
+            "config": {
+                "online": {
+                    "success_url": f"{base_url}/assinatura?status=aprovado",
+                    "pending_url": f"{base_url}/assinatura?status=pendente",
+                    "failure_url": f"{base_url}/assinatura?status=erro",
+                    "auto_return": "approved",
+                }
+            },
+        }).encode("utf-8")
+
+        req = urllib.request.Request(
+            "https://api.mercadopago.com/v1/orders",
+            data=payload,
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "X-Idempotency-Key": f"pagmoto-assinatura-{registro.id}",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                dados_mp = json.loads(resp.read().decode("utf-8"))
+        except Exception as e:
+            print(f"[PagMoto MP] Erro ao criar order: {e}")
+            return {"success": False, "message": "Não foi possível abrir o pagamento agora. Tente novamente."}
+
+        link = dados_mp.get("checkout_url")
+        if not link:
+            return {"success": False, "message": "Resposta inválida do Mercado Pago."}
+        return {"success": True, "url": link}
+
+    def processar_webhook_mp(self, order_id: str) -> dict:
+        access_token = os.getenv("MP_ACCESS_TOKEN", "").strip()
+        order_id = str(order_id or "").strip()
+        if not access_token or not order_id:
+            return {"ok": True, "status": "ignorado"}
+
+        if PagamentoAssinatura.query.filter_by(mp_payment_id=order_id).first():
+            return {"ok": True, "status": "ja_processado"}
+
+        host_mp = "https://" + "api." + "mercadopago.com"
+        req = urllib.request.Request(
+            f"{host_mp}/v1/orders/{urllib.parse.quote(order_id)}",
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Accept": "application/json",
+            },
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                order = json.loads(resp.read().decode("utf-8"))
+        except Exception:
+            return {"ok": False, "status": "erro_consulta_mp"}
+
+        if order.get("status") != "processed" or order.get("status_detail") not in (None, "", "accredited"):
+            return {"ok": True, "status": f"status_{order.get('status')}"}
+
+        ref = str(order.get("external_reference") or "").strip()
+        if not ref.isdigit():
+            return {"ok": True, "status": "sem_referencia"}
+
+        registro = PagamentoAssinatura.query.get(int(ref))
+        if not registro or registro.status == "APROVADO":
+            return {"ok": True, "status": "ja_aprovado"}
+
+        valor_pago = Decimal(str(order.get("total_paid_amount") or order.get("total_amount") or "0")).quantize(Decimal("0.01"))
+        if valor_pago < registro.valor_esperado:
+            registro.status = "VALOR_DIVERGENTE"
+            registro.valor_pago = valor_pago
+            registro.mp_payment_id = order_id
+            db.session.commit()
+            return {"ok": True, "status": "valor_divergente"}
+
+        hoje = agora_brasil().date()
+        lojas = Loja.query.filter_by(usuario_id=registro.usuario_id, ativo=True).all()
+        for loja in lojas:
+            base = (
+                loja.vencimento_assinatura
+                if (loja.vencimento_assinatura and loja.vencimento_assinatura > hoje)
+                else hoje
+            )
+            loja.vencimento_assinatura = base + timedelta(days=30)
+
+        registro.mp_payment_id = order_id
+        registro.valor_pago = valor_pago
+        registro.status = "APROVADO"
+        registro.aprovado_em = datetime.utcnow()
+        db.session.commit()
+        return {"ok": True, "status": "aprovado"}
 

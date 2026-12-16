@@ -238,3 +238,18 @@ class WebhookLog(db.Model):
     mensagem = db.Column(db.String(255), nullable=True)
     payload_resumo = db.Column(db.Text, nullable=True)
     criado_em = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class PagamentoAssinatura(db.Model):
+    __tablename__ = 'pagamentos_assinatura'
+    id = db.Column(db.Integer, primary_key=True)
+    usuario_id = db.Column(db.Integer, db.ForeignKey('usuarios.id'), nullable=False)
+    mp_payment_id = db.Column(db.String(64), unique=True, nullable=True)
+    tipo = db.Column(db.String(30), nullable=False, default='MENSAL')
+    qtd_lojas = db.Column(db.Integer, nullable=False, default=1)
+    valor_esperado = db.Column(db.Numeric(10, 2), nullable=False)
+    valor_pago = db.Column(db.Numeric(10, 2), nullable=True)
+    status = db.Column(db.String(30), nullable=False, default='PENDENTE')
+    criado_em = db.Column(db.DateTime, default=datetime.utcnow)
+    aprovado_em = db.Column(db.DateTime, nullable=True)
+

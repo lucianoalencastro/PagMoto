@@ -17,7 +17,8 @@ from services import (
     MotoboyService,
     ConfiguracaoService,
     HistoricoService,
-    WebhookService
+    WebhookService,
+    PagamentoService
 )
 
 auth_service = AuthService()
@@ -26,6 +27,7 @@ motoboy_service = MotoboyService()
 config_service = ConfiguracaoService()
 historico_service = HistoricoService()
 webhook_service = WebhookService()
+pagamento_service = PagamentoService()
 
 app = Flask(__name__)
 em_producao = bool(os.getenv("RENDER")) or os.getenv("FLASK_ENV") == "production"
@@ -495,11 +497,65 @@ def minha_conta():
 
 
 @app.route("/assinatura")
-@loja_required
+@login_required
 @admin_required
 def assinatura():
-    loja = Loja.query.get(session["loja_id"])
-    return render_template("assinatura.html", loja=loja)
+    loja = Loja.query.filter_by(
+        id=session["loja_id"],
+        usuario_id=session["user_id"],
+    ).first()
+    if not loja:
+        return redirect("/selecionar-loja")
+
+    resumo = pagamento_service.calcular_mensalidade(session["user_id"])
+    dias_restantes = (
+        (loja.vencimento_assinatura - date.today()).days
+        if loja.vencimento_assinatura
+        else None
+    )
+    ja_assinou = (
+        PagamentoAssinatura.query
+        .filter_by(usuario_id=session["user_id"], status="APROVADO")
+        .first()
+        is not None
+    )
+    return render_template(
+        "assinatura.html",
+        loja=loja,
+        resumo=resumo,
+        dias_restantes=dias_restantes,
+        em_teste=not ja_assinou,
+    )
+
+
+@app.route("/assinatura/pagar", methods=["POST"])
+@login_required
+@admin_required
+def assinatura_pagar():
+    res = pagamento_service.criar_checkout_mensal(
+        usuario_id=session["user_id"],
+        base_url=request.host_url.rstrip("/"),
+    )
+    if res.get("success") and res.get("url"):
+        return redirect(res["url"])
+    flash(res.get("message", "Erro ao iniciar pagamento."), "danger")
+    return redirect("/assinatura")
+
+
+@app.route("/api/webhook/mercadopago", methods=["POST"])
+@csrf.exempt
+def webhook_mercadopago():
+    dados = request.get_json(silent=True) or {}
+    payment_id = (
+        (dados.get("data") or {}).get("id")
+        or request.args.get("data.id")
+        or request.args.get("id")
+    )
+    tipo = dados.get("type") or request.args.get("topic") or ""
+    if tipo in ("", "order", "payment") and payment_id:
+        res = pagamento_service.processar_webhook_mp(str(payment_id))
+        return jsonify(res), 200
+    return jsonify({"ok": True, "status": "ignorado"}), 200
 
 
 @app.route("/bloqueado")
@@ -789,7 +845,6 @@ def saipos_logistics_delivery():
         return jsonify({"error": "invalid_token"}), 401
 
     payload = request.get_json(silent=True) or {}
-    app.logger.warning("SAIPOS_RAW_PAYLOAD=%s", json.dumps(payload, ensure_ascii=False))
 
     merchant_id = str(
         payload.get("merchantId")
