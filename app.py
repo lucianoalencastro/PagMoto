@@ -10,7 +10,7 @@ from flask_limiter.util import get_remote_address
 from flask_wtf.csrf import CSRFProtect, CSRFError
 from sqlalchemy import text, inspect
 from models import db, Usuario, Loja, PagamentoAssinatura
-from helpers import login_required, loja_required, admin_required
+from helpers import login_required, loja_required, admin_required, loja_em_teste
 from services import (
     AuthService,
     FechamentoService,
@@ -518,27 +518,12 @@ def assinatura():
         if loja.vencimento_assinatura
         else None
     )
-    ultimo_pagamento = (
-        PagamentoAssinatura.query
-        .filter_by(usuario_id=session["user_id"], status="APROVADO")
-        .order_by(PagamentoAssinatura.aprovado_em.desc(), PagamentoAssinatura.id.desc())
-        .first()
-    )
-
-    if not ultimo_pagamento:
-        em_teste = True
-    elif loja.vencimento_assinatura and ultimo_pagamento.aprovado_em:
-        data_pg = ultimo_pagamento.aprovado_em.date()
-        em_teste = loja.vencimento_assinatura < (data_pg + timedelta(days=25))
-    else:
-        em_teste = False
-
     return render_template(
         "assinatura.html",
         loja=loja,
         resumo=resumo,
         dias_restantes=dias_restantes,
-        em_teste=em_teste,
+        em_teste=loja_em_teste(loja),
     )
 
 

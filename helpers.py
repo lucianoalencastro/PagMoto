@@ -1,7 +1,7 @@
 from functools import wraps
 from datetime import date, timedelta
 from flask import flash, redirect, session
-from models import Loja, Usuario
+from models import Loja, Usuario, PagamentoAssinatura
 from decimal import Decimal, InvalidOperation
 
 
@@ -19,6 +19,25 @@ def login_required(f):
         return f(*args, **kwargs)
 
     return decorated_function
+
+
+def loja_em_teste(loja) -> bool:
+    """Retorna True se a unidade ainda está em período de teste (sem pagamento aprovado cobrindo o ciclo)."""
+    if not loja:
+        return True
+
+    ultimo_pagamento = (
+        PagamentoAssinatura.query
+        .filter_by(usuario_id=loja.usuario_id, status="APROVADO")
+        .order_by(PagamentoAssinatura.aprovado_em.desc(), PagamentoAssinatura.id.desc())
+        .first()
+    )
+    if not ultimo_pagamento:
+        return True
+    if loja.vencimento_assinatura and ultimo_pagamento.aprovado_em:
+        data_pg = ultimo_pagamento.aprovado_em.date()
+        return loja.vencimento_assinatura < (data_pg + timedelta(days=25))
+    return False
 
 
 def loja_required(f):
@@ -41,7 +60,8 @@ def loja_required(f):
             return redirect("/bloqueado")
 
         if loja.vencimento_assinatura:
-            limite = loja.vencimento_assinatura + timedelta(days=5)
+            carencia_dias = 0 if loja_em_teste(loja) else 5
+            limite = loja.vencimento_assinatura + timedelta(days=carencia_dias)
             if date.today() > limite:
                 return redirect("/bloqueado")
 

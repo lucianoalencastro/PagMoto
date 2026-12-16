@@ -37,7 +37,7 @@
 
     <div class="card border-0 shadow-sm mb-4">
         <div class="card-body p-4">
-            <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 pb-3 mb-3 border-bottom">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pb-3 mb-3 border-bottom">
                 <div>
                     <div class="text-muted small">Status Atual</div>
                     <div class="mt-1">
@@ -45,10 +45,12 @@
                             <span class="badge text-bg-success fs-6">Assinatura Ativa</span>
                         {% elif em_teste and (dias_restantes is none or dias_restantes >= 0) %}
                             <span class="badge text-bg-info fs-6">Período de Teste (Trial)</span>
-                        {% elif dias_restantes is not none and dias_restantes >= -5 %}
+                        {% elif not em_teste and dias_restantes is not none and dias_restantes >= -5 %}
                             <span class="badge text-bg-warning fs-6">Pagamento Pendente</span>
                         {% else %}
-                            <span class="badge text-bg-danger fs-6">Assinatura Inativa / Cancelada</span>
+                            <span class="badge text-bg-danger fs-6">
+                                {{ 'Teste Encerrado' if em_teste else 'Licença Pausada' }}
+                            </span>
                         {% endif %}
                     </div>
                 </div>
@@ -83,8 +85,8 @@
                 {% endif %}
             </div>
 
-            {% if em_teste and dias_restantes is not none %}
-                {% if dias_restantes >= 0 %}
+            {% if dias_restantes is not none %}
+                {% if em_teste and dias_restantes >= 0 %}
                 <div class="alert alert-info border-info-subtle d-flex align-items-start gap-2 small mb-4">
                     <i class="bi bi-stars fs-5 text-info-emphasis mt-1"></i>
                     <div>
@@ -100,27 +102,44 @@
                         </div>
                     </div>
                 </div>
-                {% elif dias_restantes >= -5 %}
-                {% set dias_restantes_carencia = 5 + dias_restantes %}
-                <div class="alert alert-warning border-warning-subtle d-flex align-items-start gap-2 small mb-4">
-                    <i class="bi bi-hourglass-bottom fs-5 text-warning-emphasis mt-1"></i>
-                    <div>
-                        <div class="fw-bold text-warning-emphasis">Seu período de teste gratuito terminou</div>
-                        <div>
-                            O acesso segue liberado temporariamente em carência
-                            ({{ 'último dia hoje' if dias_restantes_carencia == 0 else 'restam ' ~ dias_restantes_carencia ~ ' dia' ~ ('s' if dias_restantes_carencia != 1 else '') }}).
-                            Ative sua assinatura abaixo para não interromper os fechamentos desta unidade.
-                        </div>
-                    </div>
-                </div>
-                {% else %}
+                {% elif em_teste and dias_restantes < 0 %}
                 <div class="alert alert-danger border-danger-subtle d-flex align-items-start gap-2 small mb-4">
                     <i class="bi bi-lock-fill fs-5 text-danger-emphasis mt-1"></i>
                     <div>
                         <div class="fw-bold text-danger-emphasis">Período de teste encerrado</div>
                         <div>
-                            O prazo gratuito e os 5 dias de carência desta unidade chegaram ao fim.
-                            Conclua o pagamento abaixo para liberar o acesso novamente (seus dados e motoboys continuam salvos).
+                            O prazo gratuito desta unidade chegou ao fim.
+                            Conclua o pagamento abaixo para liberar o acesso novamente.
+                            <strong class="d-block mt-1">
+                                Seus dados, fechamentos e motoboys continuam salvos.
+                            </strong>
+                        </div>
+                    </div>
+                </div>
+                {% elif (not em_teste) and (-5 <= dias_restantes <= 0) %}
+                {% set dias_restantes_carencia = 5 + dias_restantes %}
+                <div class="alert alert-warning border-warning-subtle d-flex align-items-start gap-2 small mb-4">
+                    <i class="bi bi-hourglass-bottom fs-5 text-warning-emphasis mt-1"></i>
+                    <div>
+                        <div class="fw-bold text-warning-emphasis">Assinatura vencida — período de carência</div>
+                        <div>
+                            O acesso segue liberado temporariamente
+                            ({{ 'último dia de carência hoje' if dias_restantes_carencia == 0 else 'restam ' ~ dias_restantes_carencia ~ ' dia' ~ ('s' if dias_restantes_carencia != 1 else '') }}).
+                            Renove abaixo para não interromper os fechamentos desta unidade.
+                        </div>
+                    </div>
+                </div>
+                {% elif (not em_teste) and dias_restantes < -5 %}
+                <div class="alert alert-danger border-danger-subtle d-flex align-items-start gap-2 small mb-4">
+                    <i class="bi bi-lock-fill fs-5 text-danger-emphasis mt-1"></i>
+                    <div>
+                        <div class="fw-bold text-danger-emphasis">Licença pausada</div>
+                        <div>
+                            A assinatura e os 5 dias de carência desta unidade chegaram ao fim.
+                            Conclua o pagamento abaixo para liberar o acesso novamente.
+                            <strong class="d-block mt-1">
+                                Seus dados, planilhas anteriores, fechamentos e motoboys continuam intactos e salvos.
+                            </strong>
                         </div>
                     </div>
                 </div>
@@ -128,12 +147,12 @@
             {% endif %}
 
             <div class="mb-4">
-                <h6 class="fw-semibold mb-2">Recursos incluídos no Plano PagMoto:</h6>
+                <h6 class="fw-bold small mb-2">Recursos incluídos no Plano PagMoto:</h6>
                 <ul class="small text-muted ps-3 mb-0">
-                    <li class="mb-1">Fechamento ilimitado por Faixas de KM ou Tele a Tele</li>
-                    <li class="mb-1">Turnos independentes (Dia / Noite) e controle automático de Haver/Deve</li>
-                    <li class="mb-1">Portal PWA exclusivo para cada motoboy acompanhar entregas em tempo real</li>
-                    <li class="mb-1">Integração via Webhook com Saipos, Anota AI, Cardápio Web e Menu Integrado</li>
+                    <li>Fechamento ilimitado por Faixas de KM ou Tele a Tele</li>
+                    <li>Turnos independentes (Dia / Noite / Madrugada) e controle automático de Haver/Deve</li>
+                    <li>Portal PWA exclusivo para cada motoboy acompanhar entregas em tempo real</li>
+                    <li>Integração via Webhook com Saipos, Anota AI, Cardápio Web e Menu Integrado</li>
                     <li>Geração de relatórios em PDF e envio de resumo no WhatsApp</li>
                 </ul>
             </div>
@@ -210,11 +229,11 @@
             <div class="text-center text-muted small mt-2">
                 Aceita Pix e cartão no ambiente seguro do Mercado Pago.
             </div>
+
+            <div class="text-center text-muted small mt-3 pt-3 border-top">
+                Para renovar, alterar forma de pagamento ou solicitar suporte financeiro, entre em contato com o suporte comercial do <strong>PagMoto</strong>.
+            </div>
         </div>
     </div>
-
-    <p class="text-center text-muted small mb-0">
-        Para renovar, alterar forma de pagamento ou solicitar suporte financeiro, entre em contato com o suporte comercial do <strong>PagMoto</strong>.
-    </p>
 </div>
 {% endblock %}
