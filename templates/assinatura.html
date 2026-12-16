@@ -37,7 +37,7 @@
 
     <div class="card border-0 shadow-sm mb-4">
         <div class="card-body p-4">
-            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pb-3 mb-3 border-bottom">
+            <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 pb-3 mb-3 border-bottom">
                 <div>
                     <div class="text-muted small">Status Atual</div>
                     <div class="mt-1">
@@ -55,8 +55,12 @@
 
                 {% if loja.vencimento_assinatura %}
                 <div class="text-md-end">
-                    <div class="text-muted small">Validade / Trial até</div>
-                    <div class="fw-bold">{{ loja.vencimento_assinatura.strftime('%d/%m/%Y') }}</div>
+                    <div class="text-muted small">
+                        {{ 'Trial até' if em_teste else 'Assinatura válida até' }}
+                    </div>
+                    <div class="fw-bold fs-5">
+                        {{ loja.vencimento_assinatura.strftime('%d/%m/%Y') }}
+                    </div>
                     {% if dias_restantes is not none %}
                     <div class="mt-1">
                         {% set rotulo = 'Período de teste' if em_teste else 'Assinatura' %}
@@ -79,8 +83,52 @@
                 {% endif %}
             </div>
 
+            {% if em_teste and dias_restantes is not none %}
+                {% if dias_restantes >= 0 %}
+                <div class="alert alert-info border-info-subtle d-flex align-items-start gap-2 small mb-4">
+                    <i class="bi bi-stars fs-5 text-info-emphasis mt-1"></i>
+                    <div>
+                        <div class="fw-bold text-info-emphasis">Você está no período de teste gratuito (Trial)</div>
+                        <div>
+                            {% if dias_restantes == 0 %}
+                                Seu período de teste termina <strong>hoje</strong>.
+                            {% else %}
+                                Restam <strong>{{ dias_restantes }} dia{{ 's' if dias_restantes != 1 else '' }}</strong>
+                                para testar todos os recursos nesta unidade sem compromisso.
+                            {% endif %}
+                            Quando quiser garantir o acesso contínuo, basta concluir o pagamento abaixo.
+                        </div>
+                    </div>
+                </div>
+                {% elif dias_restantes >= -5 %}
+                {% set dias_restantes_carencia = 5 + dias_restantes %}
+                <div class="alert alert-warning border-warning-subtle d-flex align-items-start gap-2 small mb-4">
+                    <i class="bi bi-hourglass-bottom fs-5 text-warning-emphasis mt-1"></i>
+                    <div>
+                        <div class="fw-bold text-warning-emphasis">Seu período de teste gratuito terminou</div>
+                        <div>
+                            O acesso segue liberado temporariamente em carência
+                            ({{ 'último dia hoje' if dias_restantes_carencia == 0 else 'restam ' ~ dias_restantes_carencia ~ ' dia' ~ ('s' if dias_restantes_carencia != 1 else '') }}).
+                            Ative sua assinatura abaixo para não interromper os fechamentos desta unidade.
+                        </div>
+                    </div>
+                </div>
+                {% else %}
+                <div class="alert alert-danger border-danger-subtle d-flex align-items-start gap-2 small mb-4">
+                    <i class="bi bi-lock-fill fs-5 text-danger-emphasis mt-1"></i>
+                    <div>
+                        <div class="fw-bold text-danger-emphasis">Período de teste encerrado</div>
+                        <div>
+                            O prazo gratuito e os 5 dias de carência desta unidade chegaram ao fim.
+                            Conclua o pagamento abaixo para liberar o acesso novamente (seus dados e motoboys continuam salvos).
+                        </div>
+                    </div>
+                </div>
+                {% endif %}
+            {% endif %}
+
             <div class="mb-4">
-                <h6 class="fw-bold mb-2">Recursos incluídos no Plano PagMoto:</h6>
+                <h6 class="fw-semibold mb-2">Recursos incluídos no Plano PagMoto:</h6>
                 <ul class="small text-muted ps-3 mb-0">
                     <li class="mb-1">Fechamento ilimitado por Faixas de KM ou Tele a Tele</li>
                     <li class="mb-1">Turnos independentes (Dia / Noite) e controle automático de Haver/Deve</li>
@@ -90,7 +138,7 @@
                 </ul>
             </div>
 
-            <div class="border-top pt-3 mb-3">
+            <div class="mb-3 pt-3 border-top">
                 <div class="d-flex justify-content-between small mb-2">
                     <span>Plano Essencial (1ª loja ativa)</span>
                     <span class="fw-semibold">R$ 89,90</span>

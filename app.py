@@ -408,14 +408,19 @@ def selecionar_loja():
 @app.route("/nova-loja", methods=["POST"])
 @login_required
 def criar_nova_loja():
+    usuario = Usuario.query.get(session["user_id"])
+    if not usuario or getattr(usuario, "cargo", "ADMIN") != "ADMIN":
+        flash("Apenas administradores podem criar novas lojas.", "danger")
+        return redirect("/")
+
     res = auth_service.criar_nova_loja_usuario(
         user_id=session["user_id"],
         nome_loja=request.form.get("nome_loja")
     )
     if res["success"]:
         session["loja_id"] = res["loja_id"]
-        flash("Nova loja criada com sucesso!", "success")
-        return redirect("/")
+        flash("Nova unidade criada com 7 dias de período de teste gratuito!", "info")
+        return redirect("/assinatura")
     flash(res["message"], "danger")
     return redirect("/selecionar-loja")
 
@@ -513,18 +518,27 @@ def assinatura():
         if loja.vencimento_assinatura
         else None
     )
-    ja_assinou = (
+    ultimo_pagamento = (
         PagamentoAssinatura.query
         .filter_by(usuario_id=session["user_id"], status="APROVADO")
+        .order_by(PagamentoAssinatura.aprovado_em.desc(), PagamentoAssinatura.id.desc())
         .first()
-        is not None
     )
+
+    if not ultimo_pagamento:
+        em_teste = True
+    elif loja.vencimento_assinatura and ultimo_pagamento.aprovado_em:
+        data_pg = ultimo_pagamento.aprovado_em.date()
+        em_teste = loja.vencimento_assinatura < (data_pg + timedelta(days=25))
+    else:
+        em_teste = False
+
     return render_template(
         "assinatura.html",
         loja=loja,
         resumo=resumo,
         dias_restantes=dias_restantes,
-        em_teste=not ja_assinou,
+        em_teste=em_teste,
     )
 
 
