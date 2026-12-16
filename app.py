@@ -9,7 +9,7 @@ from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from flask_wtf.csrf import CSRFProtect, CSRFError
 from sqlalchemy import text, inspect
-from models import db, Usuario, Loja
+from models import db, Usuario, Loja, PagamentoAssinatura
 from helpers import login_required, loja_required, admin_required
 from services import (
     AuthService,
