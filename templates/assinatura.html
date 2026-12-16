@@ -35,22 +35,22 @@
     </div>
     {% endif %}
 
-    {% set status = 'TRIALING' if em_teste else ('PAST_DUE' if (dias_restantes is not none and dias_restantes < 0) else 'ACTIVE') %}
-
     <div class="card border-0 shadow-sm mb-4">
         <div class="card-body p-4">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pb-3 mb-3 border-bottom">
                 <div>
-                    <div class="text-muted small mb-1">Status Atual</div>
-                    {% if status == 'ACTIVE' %}
-                        <span class="badge text-bg-success fs-6">Assinatura Ativa</span>
-                    {% elif status == 'TRIALING' %}
-                        <span class="badge text-bg-info fs-6">Período de Teste (Trial)</span>
-                    {% elif status == 'PAST_DUE' %}
-                        <span class="badge text-bg-warning fs-6">Pagamento Pendente</span>
-                    {% else %}
-                        <span class="badge text-bg-danger fs-6">Assinatura Inativa / Cancelada</span>
-                    {% endif %}
+                    <div class="text-muted small">Status Atual</div>
+                    <div class="mt-1">
+                        {% if not em_teste and dias_restantes is not none and dias_restantes > 0 %}
+                            <span class="badge text-bg-success fs-6">Assinatura Ativa</span>
+                        {% elif em_teste and (dias_restantes is none or dias_restantes >= 0) %}
+                            <span class="badge text-bg-info fs-6">Período de Teste (Trial)</span>
+                        {% elif dias_restantes is not none and dias_restantes >= -5 %}
+                            <span class="badge text-bg-warning fs-6">Pagamento Pendente</span>
+                        {% else %}
+                            <span class="badge text-bg-danger fs-6">Assinatura Inativa / Cancelada</span>
+                        {% endif %}
+                    </div>
                 </div>
 
                 {% if loja.vencimento_assinatura %}
@@ -59,14 +59,15 @@
                     <div class="fw-bold">{{ loja.vencimento_assinatura.strftime('%d/%m/%Y') }}</div>
                     {% if dias_restantes is not none %}
                     <div class="mt-1">
+                        {% set rotulo = 'Período de teste' if em_teste else 'Assinatura' %}
                         {% if dias_restantes > 1 %}
                             <span class="badge {{ 'text-bg-info' if em_teste else 'text-bg-success' }}">
-                                {{ dias_restantes }} dias restantes
+                                {{ rotulo }}: {{ dias_restantes }} dias restantes
                             </span>
                         {% elif dias_restantes == 1 %}
-                            <span class="badge text-bg-warning">Vence amanhã (1 dia)</span>
+                            <span class="badge text-bg-warning">{{ rotulo }}: vence amanhã (1 dia)</span>
                         {% elif dias_restantes == 0 %}
-                            <span class="badge text-bg-warning">Vence hoje</span>
+                            <span class="badge text-bg-warning">{{ rotulo }}: vence hoje</span>
                         {% else %}
                             <span class="badge text-bg-danger">
                                 Vencida há {{ dias_restantes|abs }} dia{{ 's' if dias_restantes|abs > 1 else '' }}
@@ -78,7 +79,7 @@
                 {% endif %}
             </div>
 
-            <div class="mb-3">
+            <div class="mb-4">
                 <h6 class="fw-bold mb-2">Recursos incluídos no Plano PagMoto:</h6>
                 <ul class="small text-muted ps-3 mb-0">
                     <li class="mb-1">Fechamento ilimitado por Faixas de KM ou Tele a Tele</li>
@@ -89,7 +90,7 @@
                 </ul>
             </div>
 
-            <div class="border-top pt-3 mt-3 mb-3">
+            <div class="border-top pt-3 mb-3">
                 <div class="d-flex justify-content-between small mb-2">
                     <span>Plano Essencial (1ª loja ativa)</span>
                     <span class="fw-semibold">R$ 89,90</span>
@@ -120,12 +121,23 @@
             {% if resumo.lojas %}
             <div class="bg-body-tertiary rounded p-3 mb-4">
                 <div class="small fw-semibold mb-2">Lojas incluídas nesta renovação (+30 dias):</div>
-                <ul class="small text-muted ps-3 mb-0">
+                <ul class="list-unstyled small mb-0">
                     {% for l in resumo.lojas %}
-                    <li>
-                        {{ l.nome }}
-                        {% if l.vencimento_assinatura %}
-                            — vence em {{ l.vencimento_assinatura.strftime('%d/%m/%Y') }}
+                    <li class="d-flex justify-content-between align-items-center gap-2 py-1">
+                        <span class="text-muted">
+                            <strong>{{ l.nome }}</strong>
+                            {% if l.vencimento_assinatura %}
+                                — vence em {{ l.vencimento_assinatura.strftime('%d/%m/%Y') }}
+                            {% endif %}
+                        </span>
+                        {% if resumo.qtd_lojas > 1 %}
+                        <form action="/assinatura/loja/{{ l.id }}/desativar" method="POST"
+                              onsubmit="return confirm('Desativar {{ l.nome }} agora para não incluí-la nesta cobrança?');">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button type="submit" class="btn btn-outline-danger btn-sm py-0 px-2">
+                                Desativar
+                            </button>
+                        </form>
                         {% endif %}
                     </li>
                     {% endfor %}
@@ -133,18 +145,28 @@
             </div>
             {% endif %}
 
+            {% set valor_fmt = '%.2f'|format(resumo.total)|replace('.', ',') %}
+            {% set assinatura_em_dia = (not em_teste) and (dias_restantes is not none) and (dias_restantes > 0) %}
             <form action="/assinatura/pagar" method="POST">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button type="submit" class="btn btn-primary btn-lg w-100 fw-semibold">
                     <i class="bi bi-lock-fill me-1"></i>
-                    Pagar R$ {{ '%.2f'|format(resumo.total)|replace('.', ',') }} no Mercado Pago
+                    {% if assinatura_em_dia %}
+                        Adiantar assinatura (+30 dias) — R$ {{ valor_fmt }}
+                    {% else %}
+                        Pagar R$ {{ valor_fmt }} no Mercado Pago
+                    {% endif %}
                 </button>
             </form>
 
-            <p class="text-center text-muted small mt-3 mb-0">
-                Para renovar, alterar forma de pagamento ou solicitar suporte financeiro, entre em contato com o suporte comercial do <strong>PagMoto</strong>.
-            </p>
+            <div class="text-center text-muted small mt-2">
+                Aceita Pix e cartão no ambiente seguro do Mercado Pago.
+            </div>
         </div>
     </div>
+
+    <p class="text-center text-muted small mb-0">
+        Para renovar, alterar forma de pagamento ou solicitar suporte financeiro, entre em contato com o suporte comercial do <strong>PagMoto</strong>.
+    </p>
 </div>
 {% endblock %}

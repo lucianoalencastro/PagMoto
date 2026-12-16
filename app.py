@@ -542,6 +542,36 @@ def assinatura_pagar():
     return redirect("/assinatura")
 
 
+@app.route("/assinatura/loja/<int:loja_id>/desativar", methods=["POST"])
+@login_required
+@admin_required
+def assinatura_desativar_loja(loja_id):
+    ativas = (
+        Loja.query
+        .filter_by(usuario_id=session["user_id"], ativo=True)
+        .order_by(Loja.id.asc())
+        .all()
+    )
+    if len(ativas) <= 1:
+        flash("Você precisa manter pelo menos 1 loja ativa na conta.", "warning")
+        return redirect("/assinatura")
+
+    alvo = next((l for l in ativas if l.id == loja_id), None)
+    if not alvo:
+        flash("Loja não encontrada.", "danger")
+        return redirect("/assinatura")
+
+    alvo.ativo = False
+    db.session.commit()
+
+    if session.get("loja_id") == alvo.id:
+        restante = next(l for l in ativas if l.id != alvo.id)
+        session["loja_id"] = restante.id
+
+    flash(f"Unidade '{alvo.nome}' desativada. O valor da assinatura foi recalculado.", "info")
+    return redirect("/assinatura")
+
+
 @app.route("/api/webhook/mercadopago", methods=["POST"])
 @csrf.exempt
 def webhook_mercadopago():
